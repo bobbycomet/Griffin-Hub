@@ -21,34 +21,6 @@ def _deps_command() -> list:
     return ["pkexec", "bash", "-c", _modloader.feature_script("game-deps")]
 
 
-def _embed_reset_style(assets) -> str:
-    """Neutralise the properties Hub's application-wide stylesheet would otherwise leak into Game Tweaks.
-
-    Qt merges the application stylesheet with a widget's own, so anything Game Tweaks' theme does not
-    set explicitly (group-box title colour/offset, bold buttons, the combo-box arrow ...) would pick up
-    Hub's value.  These rules restore Game Tweaks' own look inside the embedded view only.
-    """
-    from griffin.ui.theme import ACCENT, BG, BORDER, SURFACE, TEXT
-    chevron = (assets / "chevron-down.png").as_posix()
-    return f"""
-QGroupBox {{ color: {TEXT}; font-size: 14px; }}
-QGroupBox::title {{ subcontrol-origin: margin; left: 10px; top: 0px; padding: 0 4px;
-    background: transparent; color: {TEXT}; font-size: 14px; font-weight: 400; letter-spacing: 0px; }}
-QPushButton {{ font-weight: 400; }}
-QCheckBox, QRadioButton {{ color: {TEXT}; }}
-QLineEdit:focus, QComboBox:focus {{ background-color: {BG}; border-color: {ACCENT}; }}
-QComboBox:hover {{ border-color: {BORDER}; }}
-QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: center right; width: 24px; border: none; }}
-QComboBox::down-arrow {{ image: url({chevron}); width: 12px; height: 12px; }}
-QProgressBar {{ color: {TEXT}; }}
-QListWidget {{ padding: 0px; }}
-QListWidget::item {{ margin: 0px; border-radius: 0px; color: {TEXT}; }}
-QListWidget::item:selected {{ background-color: #2d3f66; color: {TEXT}; }}
-QTextEdit, QPlainTextEdit {{ border-radius: 4px; padding: 6px 8px; background-color: {SURFACE}; }}
-QTextEdit:read-only, QPlainTextEdit:read-only {{ background-color: {SURFACE}; color: {TEXT}; border: 1px solid {BORDER}; }}
-"""
-
-
 class GameTweaksPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -70,14 +42,12 @@ class GameTweaksPage(QWidget):
         try:
             from griffin.logging_utils import get_log_path, init_logger, log_info
             from griffin.ui import main_window as gmw
-            from griffin.ui.theme import STYLESHEET
 
             gmw.DEPS_COMMAND_PROVIDER = _deps_command   # native winetricks/cabextract install per distro
             if get_log_path() is None:
                 init_logger()
             log_info("Griffin Game Tweaks embedded in Griffin Hub")
             win = gmw.MainWindow(embedded=True)
-            win.setStyleSheet(STYLESHEET + _embed_reset_style(gmw.ASSETS))   # scoped to this subtree only
             self._lay.removeWidget(self._msg)
             self._msg.hide()
             self._lay.addWidget(win)
