@@ -1,0 +1,58 @@
+name: Build Griffin Hub
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  package:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Verify glibc baseline
+        working-directory: GriffinHub/packaging
+        run: |
+          version="$(getconf GNU_LIBC_VERSION | awk '{print $2}')"
+          dpkg --compare-versions "$version" ge 2.34
+          echo "Building with glibc $version"
+
+      - name: Install build and Qt runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes binutils libegl1 rpm zip
+
+      - name: Install Python dependencies
+        working-directory: GriffinHub
+        run: |
+          python3 -m pip install --upgrade pip
+          python3 -m pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run GUI smoke test
+        working-directory: GriffinHub
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python3 tests/smoke_gui.py
+
+      - name: Run Game Tweaks tests
+        working-directory: GriffinHub
+        run: python3 tests/tweaks/test_tweaks.py
+
+      - name: Build packages
+        working-directory: GriffinHub/packaging
+        run: |
+          ./build-tarball.sh
+          ./build-deb.sh
+          ./build-rpm.sh
+          ./build-appimage.sh
+          (cd ../dist && sha256sum -- * > SHA256SUMS)
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: griffinhub-packages
+          path: GriffinHub/dist/*
+          if-no-files-found: error
+          retention-days: 14

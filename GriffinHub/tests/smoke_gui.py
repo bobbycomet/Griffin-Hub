@@ -1,5 +1,5 @@
 """Headless integration smoke test: python3 tests/smoke_gui.py  (needs PyQt6; uses an isolated HOME)."""
-import os, sys, tempfile, importlib.util, time
+import os, sys, tempfile, importlib.util, time, pathlib
 ROOT = os.environ.get("GH_ROOT") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ["HOME"] = tempfile.mkdtemp(prefix="gh-smoke-")
@@ -17,6 +17,7 @@ spec = importlib.util.spec_from_file_location("griffinhub_main", os.path.join(RO
 g = importlib.util.module_from_spec(spec); sys.modules["griffinhub_main"] = g; spec.loader.exec_module(g)
 from PyQt6.QtWidgets import QApplication, QLabel
 app = QApplication.instance() or QApplication([])
+app.setStyleSheet(g.STYLESHEET)
 from PyQt6.QtWidgets import QMessageBox
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)   # Play first-run dialog
 
@@ -41,6 +42,7 @@ for key in ("xone", "xpadneo", "xpad-noone", "paroj/xpad", "hid-tmff2", "ps-cont
     cmd = hw_ctrl.get_install_command(key)
     check(cmd and "sudo " not in cmd and "$HOME" not in cmd, "controllers.get_install_command(%s) -> native script via module" % key)
 
+g.GT_KERNEL_BIN = pathlib.Path(os.environ["HOME"]) / "kernel-autotune"
 w = g.MainWindow(); w.show()
 for _ in range(20): app.processEvents(); time.sleep(0.05)
 names = [type(p).__name__ for p in w.pages]
@@ -59,6 +61,7 @@ check(play.tweaks._win is None, "Game Tweaks is not built until its tab is opene
 play.show_tweaks()
 for _ in range(30): app.processEvents(); time.sleep(0.05)
 check(play.tweaks._win is not None, "Game Tweaks builds when its tab is opened")
+check(play.tweaks._win.styleSheet() == "", "embedded Game Tweaks inherits Griffin Hub's application stylesheet")
 from PyQt6.QtWidgets import QComboBox, QPushButton
 combos = play.tweaks._win.findChildren(QComboBox)
 protons = [c.itemText(i) for c in combos for i in range(c.count()) if "Proton" in c.itemText(i)]
@@ -69,7 +72,7 @@ check(g.find_app_icon() is not None and g.find_app_icon().name == "griffinhub.pn
 from PyQt6.QtGui import QImage
 check(QImage(str(g.find_app_icon())).width() == 512, "icon is the 512px griffin image")
 # System Tune: a fresh system must be able to install Kernel Autotune from the UI (regression test)
-import inspect, pathlib
+import inspect
 from PyQt6.QtWidgets import QTabWidget
 st_tabs = [t for t in w.systune_pg.findChildren(QTabWidget)][0]
 tab_names = [st_tabs.tabText(i) for i in range(st_tabs.count())]
