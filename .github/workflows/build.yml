@@ -19,10 +19,10 @@ jobs:
           dpkg --compare-versions "$version" ge 2.34
           echo "Building with glibc $version"
 
-      - name: Install build tools
+      - name: Install build and Qt runtime dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes binutils rpm zip
+          sudo apt-get install --yes binutils libegl1 rpm zip
 
       - name: Install Python dependencies
         working-directory: GriffinHub
