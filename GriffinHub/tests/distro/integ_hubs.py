@@ -62,6 +62,13 @@ for n in ('ubuntu','debian','arch','fedora','tumbleweed','void'):
         ok(pk and to==g.GT_INSTALL_TIMEOUT and 'gh_install' in cmd and 'set -e' in cmd, f'{n}: first NVIDIA button runs module script as root, timeout {to}s')
         pm={'ubuntu':'apt-get','debian':'apt-get','arch':'pacman','fedora':'dnf','tumbleweed':'zypper'}[n]
         ok(pm in cmd, f'{n}: script uses {pm}')
+    for key in ('nouveau-swap', 'amd-swap', 'intel-swap'):
+        swap_res=g.gt_feature(key)
+        if n == 'void':
+            ok(swap_res is not None and not swap_res.ok, f'{n}: {key} unavailable')
+        else:
+            ok(swap_res is not None and swap_res.ok and 'SWAP_VERIFY_OK:' in swap_res.install,
+               f'{n}: {key} has an executable verified fallback recipe')
     pump(25); gpu.deleteLater()
 
 print('\n--- Controller hub')

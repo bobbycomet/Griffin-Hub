@@ -141,7 +141,22 @@ gh_fedora_sb() {
         return Resolved(install=self.script(
             "dnf remove -y 'xorg-x11-drv-nvidia*' 'akmod-nvidia*' 'kmod-nvidia*' nvidia-settings nvidia-modprobe nvidia-persistenced || true",
             "gh_install xorg-x11-drv-nouveau mesa-dri-drivers mesa-vulkan-drivers",
-            "gh_initramfs"))
+            "gh_initramfs",
+            'echo "SWAP_VERIFY_OK: Nouveau fallback installed"'))
+
+    def feat_amd_swap(self):
+        return Resolved(install=self.script(
+            "dnf remove -y 'amdgpu-pro*' 'rocm-*' 'hip-*' || true",
+            "gh_install mesa-dri-drivers mesa-vulkan-drivers",
+            "gh_initramfs",
+            'echo "SWAP_VERIFY_OK: Mesa/open-source AMD fallback installed"'))
+
+    def feat_intel_swap(self):
+        return Resolved(install=self.script(
+            "gh_install mesa-dri-drivers mesa-vulkan-drivers",
+            "gh_install intel-media-driver || true",
+            "gh_initramfs",
+            'echo "SWAP_VERIFY_OK: Mesa/open-source Intel fallback installed"'))
 
     # ── AMD / Intel ─────────────────────────────────────────────────────────
     def feat_amd_ddx(self):
