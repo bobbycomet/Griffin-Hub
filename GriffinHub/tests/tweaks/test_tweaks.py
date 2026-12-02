@@ -17,6 +17,7 @@ from griffin.deps import verbs_for_profile, verify_prefix_runtimes
 from griffin.installers import prefix_setup, game_setup, standalone
 from griffin.installers.task import TaskContext
 from griffin import deps as gdeps
+from griffinhub.play import core_logic as play_core
 
 # ---------------- VDF + Steam discovery -----------------------------------------------------
 nested = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"/mnt/sdb1/SteamLibrary"\n\t\t"apps"\n\t\t{\n\t\t\t"489830"\t\t"123"\n\t\t}\n\t}\n}\n'
@@ -102,6 +103,17 @@ try: game_setup.setup_game("Steam Open", exe, pr, ctx); ok(False, "refuses while
 except RuntimeError as e: ok("Fully exit Steam" in str(e), "refuses to write shortcuts while Steam is running")
 try: game_setup.setup_game("No Exe", Path(HOME) / "nope.exe", pr, ctx); ok(False, "missing exe")
 except RuntimeError as e: ok("EXE not found" in str(e), "missing EXE is rejected up front")
+
+# ---------------- Griffin Play Steam write failures -----------------------------------------
+steam_running_orig = play_core.steam_running
+play_core.steam_running = lambda: False
+try:
+    play_core.write_steam(Path(HOME) / "empty-steam", "123", "%command%", None, lambda _m: None)
+    ok(False, "missing Steam userdata is reported as a write failure")
+except RuntimeError as e:
+    ok("No writable userdata localconfig.vdf" in str(e), "missing Steam userdata raises instead of falsely succeeding")
+finally:
+    play_core.steam_running = steam_running_orig
 
 # ---------------- cancel -----------------------------------------------------------------------------------
 from griffin.utils import run_streaming

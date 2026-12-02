@@ -639,7 +639,31 @@ def installed_apps(libs):
     return apps
 
 def steam_running():
-    return subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0
+    """Return True if a Steam process or common Steam launcher is running."""
+    try:
+        if subprocess.run(["pgrep", "-x", "steam"], capture_output=True).returncode == 0:
+            return True
+    except OSError:
+        pass
+
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            comm = (proc / "comm").read_text(errors="ignore").strip().lower()
+            if comm in {"steam", "steam.exe", "steamwebhelper"}:
+                return True
+            cmdline = (proc / "cmdline").read_bytes().replace(b"\0", b" ").lower()
+            markers = (
+                b"/steam/",
+                b"/steam ",
+                b"steam.exe",
+                b"com.valvesoftware.steam",
+                b"pressure-vessel",
+            )
+            if any(marker in cmdline for marker in markers):
+                return True
+        except (OSError, PermissionError):
+            continue
+    return False
 
 # ---------- Polkit / privileged commands ----------
 # Shared with Griffin Hub: prefer the unified helper installed by Hub.
@@ -827,7 +851,7 @@ def write_steam(root, appid, launch, tool, log, force=False):
         log(f"Wrote launch options -> {lc}")
         wrote = True
     if not wrote:
-        log("! No userdata localconfig.vdf found — launch Steam once, then Make it work again")
+        raise RuntimeError("No writable userdata localconfig.vdf found — launch Steam once, then try again.")
     cv = root / "config/config.vdf"
     if tool and cv.exists():
         bak = str(cv) + ".griffin-play.bak"
@@ -838,7 +862,7 @@ def write_steam(root, appid, launch, tool, log, force=False):
         except ValueError as e:
             if not force:
                 log(f"! Skipping unreadable config.vdf: {e}")
-                return
+                raise RuntimeError(f"Unreadable config.vdf: {e}") from e
             log(f"! config.vdf parse failed ({e}); force-writing CompatToolMapping only")
             t = {}
         vsub(t, "InstallConfigStore", "Software", "Valve", "Steam", "CompatToolMapping", appid).update(

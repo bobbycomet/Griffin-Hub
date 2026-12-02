@@ -65,8 +65,12 @@ class GameTweaksPage(QWidget):
         return False
 
     def _fail(self, text: str) -> None:
+        self._built = False
         self._msg.setText(text)
         self._msg.setStyleSheet("color: #f87171; font-size: 14px; padding: 24px;")
+        if self._msg not in [self._lay.itemAt(i).widget() for i in range(self._lay.count())]:
+            self._lay.addWidget(self._msg)
+        self._msg.show()
 
     # -- lifecycle ---------------------------------------------------------------
     def shutdown(self) -> bool:
