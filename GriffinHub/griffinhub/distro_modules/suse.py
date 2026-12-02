@@ -131,7 +131,23 @@ gh_nvidia_repo() {
 P=$(rpm -qa --qf '%{NAME}\n' | grep -E '^(nvidia-|x11-video-nvidia|openSUSE-repos-NVIDIA)' | grep -v '^$' || true)
 [ -z "$P" ] || zypper --non-interactive remove -u $P || true
 gh_install Mesa-dri-nouveau xf86-video-nouveau
-gh_initramfs'''))
+gh_initramfs
+echo "SWAP_VERIFY_OK: Nouveau fallback installed"'''))
+
+    def feat_amd_swap(self):
+        return Resolved(install=self.script(r'''
+P=$(rpm -qa --qf '%{NAME}\n' | grep -E '^(amdgpu-pro|rocm-|hip-)' | grep -v '^$' || true)
+[ -z "$P" ] || zypper --non-interactive remove -u $P || true
+gh_install Mesa-dri libvulkan_radeon Mesa-libva
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source AMD fallback installed"'''))
+
+    def feat_intel_swap(self):
+        return Resolved(install=self.script(r'''
+gh_install Mesa-dri libvulkan_intel Mesa-libva
+gh_avail intel-media-driver && gh_install intel-media-driver || true
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source Intel fallback installed"'''))
 
     # ── AMD / Intel ─────────────────────────────────────────────────────────
     def feat_amd_ddx(self):

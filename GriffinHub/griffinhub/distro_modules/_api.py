@@ -36,8 +36,8 @@ FEATURE_KEYS = (
     "nvidia-580", "nvidia-570", "nvidia-550", "nvidia-open",
     "nvidia-cuda", "nvidia-nvenc", "nvidia-settings", "nouveau-swap",
     # GPU hub - AMD / Intel
-    "amd-ddx", "amd-rocm", "amd-vulkan", "amd-vaapi",
-    "intel-vaapi", "intel-ddx",
+    "amd-ddx", "amd-rocm", "amd-vulkan", "amd-vaapi", "amd-swap",
+    "intel-vaapi", "intel-ddx", "intel-swap",
     # Controller hub
     "joystick", "xone", "xpadneo",
     # WiFi hub

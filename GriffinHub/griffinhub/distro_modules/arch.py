@@ -145,7 +145,25 @@ P=$(pacman -Qq | grep -E '^(lib32-)?(nvidia|opencl-nvidia)' || true)
 [ -z "$P" ] || pacman -Rdd --noconfirm $P
 gh_install mesa xf86-video-nouveau
 gh_avail vulkan-nouveau && gh_install vulkan-nouveau || true
-gh_initramfs'''))
+gh_initramfs
+echo "SWAP_VERIFY_OK: Nouveau fallback installed"'''))
+
+    def feat_amd_swap(self):
+        return Resolved(install=self.script(r'''
+P=$(pacman -Qq | grep -E '^(rocm-|hip-|amdgpu-pro)' || true)
+[ -z "$P" ] || pacman -Rdd --noconfirm $P
+L=$(gh_lib32 vulkan-radeon)
+gh_install mesa vulkan-radeon libva-mesa-driver $L
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source AMD fallback installed"'''))
+
+    def feat_intel_swap(self):
+        return Resolved(install=self.script(r'''
+L=$(gh_lib32 vulkan-intel)
+gh_install mesa vulkan-intel libva-mesa-driver $L
+gh_avail intel-media-driver && gh_install intel-media-driver || true
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source Intel fallback installed"'''))
 
     # ── AMD / Intel ─────────────────────────────────────────────────────────
     def feat_amd_ddx(self):

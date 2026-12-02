@@ -8088,6 +8088,64 @@ class HW_GPUTab(QWidget):
         self._detect()
 
     def _hardware_swap(self):
+        primary = HardwareProbe.primary_gpu()
+        vendor = primary["vendor"] if primary else "unknown"
+        vendor_names = {
+            "nvidia": "NVIDIA",
+            "amd": "AMD",
+            "intel": "Intel",
+        }
+        vendor_name = vendor_names.get(vendor)
+        if vendor_name is None:
+            self.status_msg.setText(
+                "\u2717  Hardware Swap cannot proceed because the GPU vendor could not be identified."
+            )
+            self.status_msg.setStyleSheet(
+                f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;"
+            )
+            return
+
+        feature = {
+            "nvidia": "nouveau-swap",
+            "amd": "amd-swap",
+            "intel": "intel-swap",
+        }[vendor]
+        res = gt_feature(feature)
+        if res is None:
+            self.status_msg.setText("\u2717  Hardware Swap is unavailable: no distro module is active.")
+            self.status_msg.setStyleSheet(
+                f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;"
+            )
+            return
+        if not res.ok:
+            self.status_msg.setText("\u2717  " + res.reason)
+            self.status_msg.setStyleSheet(
+                f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;"
+            )
+            return
+
+        previews = {
+            "nvidia": (
+                "Remove proprietary NVIDIA packages and their NVIDIA-specific libraries.\n"
+                "Install Nouveau, Mesa DRI/Vulkan components, and regenerate the initramfs."
+            ),
+            "amd": (
+                "Remove AMD proprietary/ROCm packages if present.\n"
+                "Install Mesa DRI, Vulkan, VA-API, and regenerate the initramfs."
+            ),
+            "intel": (
+                "Keep the Intel kernel graphics stack intact.\n"
+                "Install/refresh Mesa DRI, Vulkan, VA-API, and media drivers."
+            ),
+        }
+        laptop_warning = ""
+        if HardwareProbe.is_laptop():
+            laptop_warning = (
+                "\n\nLaptop warning: GPU hardware may be soldered or use vendor-specific "
+                "hybrid-graphics firmware. Do not install or remove internal hardware unless "
+                "your exact laptop model supports it."
+            )
+
         dlg = QDialog(self)
         dlg.setWindowTitle("Hardware Swap")
         dlg.setMinimumWidth(480)
@@ -8095,37 +8153,56 @@ class HW_GPUTab(QWidget):
         layout = QVBoxLayout(dlg)
         layout.addWidget(SectionHeader("GPU Hardware Swap", COLORS['warning']))
         layout.addWidget(_gh_body_label(
-            "This will remove proprietary GPU drivers and install safe open-source fallbacks.\n\n"
-            "Steps:\n1. Click Proceed and authenticate.\n2. Shut down your PC.\n"
-            "3. Install your new GPU.\n4. Boot up — Griffin Hub will detect the new card."
+            f"Detected vendor: {vendor_name}\n\n"
+            "Planned package operation:\n" + previews[vendor] +
+            "\n\nSteps:\n1. Review this operation and authenticate.\n"
+            "2. Shut down your PC.\n3. Install or switch your GPU.\n"
+            "4. Boot up — Griffin Hub will detect the new card." +
+            laptop_warning
         ))
         btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         btns.button(QDialogButtonBox.StandardButton.Ok).setText("Proceed")
-        btns.accepted.connect(lambda: (dlg.accept(), self._do_swap()))
+        btns.accepted.connect(lambda: (dlg.accept(), self._do_swap(feature)))
         btns.rejected.connect(dlg.reject)
         layout.addWidget(btns)
         dlg.exec()
 
-    def _do_swap(self):
-        res = gt_feature("nouveau-swap")
+    def _do_swap(self, feature):
+        res = gt_feature(feature)
         if res is not None and not res.ok:
             self.status_msg.setText("\u2717  " + res.reason)
             self.status_msg.setStyleSheet(f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;")
             return
-        cmd = res.install if res is not None else (
-            "apt-get remove -y --purge nvidia-driver-* nvidia-open amdgpu-pro 2>/dev/null; "
-            "apt-get install -y xserver-xorg-video-nouveau mesa-utils 2>/dev/null; "
-            "update-initramfs -u"
-        )
+        if res is None or not res.install:
+            self.status_msg.setText("\u2717  No supported swap recipe is available for this system.")
+            self.status_msg.setStyleSheet(f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;")
+            return
+        cmd = res.install
         self.status_msg.setWordWrap(True)
         self.status_msg.setText("Running hardware swap... please wait.")
         self.status_msg.setStyleSheet(f"color: {COLORS['warning']}; font-size: 14px; font-weight: 600;")
         w = GriffinWorker(cmd, use_pkexec=True, timeout=GT_INSTALL_TIMEOUT)
 
         def _swap_done(o, c):
-            self.status_msg.setText(
-                "\u2713  Swap complete. Shut down and install your new GPU." if c == 0
-                else "\u2717  " + gt_fail_text("Swap had errors -- check the system manually.", o))
+            verified = c == 0 and "SWAP_VERIFY_OK:" in (o or "")
+            if verified:
+                self.status_msg.setText(
+                    "\u2713  Swap preparation verified. Shut down and install or switch your GPU."
+                )
+                self.status_msg.setStyleSheet(
+                    f"color: {COLORS['success']}; font-size: 14px; font-weight: 600;"
+                )
+                self._detect()
+            else:
+                self.status_msg.setText(
+                    "\u2717  " + gt_fail_text(
+                        "Swap preparation did not verify -- check the system manually.",
+                        o,
+                    )
+                )
+                self.status_msg.setStyleSheet(
+                    f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;"
+                )
             self.status_msg.setToolTip((o or "")[-4000:])
         w.result.connect(_swap_done)
         self.workers.append(w)

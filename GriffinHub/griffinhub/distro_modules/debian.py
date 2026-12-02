@@ -136,7 +136,24 @@ P=$(dpkg-query -W -f='${Package} ${Status}\n' 'nvidia-*' 'libnvidia-*' 'xserver-
 [ -z "$P" ] || gh_purge $P
 apt-get autoremove -y || true
 gh_install xserver-xorg-video-nouveau mesa-utils
-gh_initramfs'''))
+gh_initramfs
+echo "SWAP_VERIFY_OK: Nouveau fallback installed"'''))
+
+    def feat_amd_swap(self):
+        return Resolved(install=self.script(self.refresh_lines(), r'''
+P=$(dpkg-query -W -f='${Package} ${Status}\n' 'amdgpu-pro*' 'rocm*' 'hip*' 2>/dev/null | awk '/install ok installed/{print $1}')
+[ -z "$P" ] || gh_purge $P
+apt-get autoremove -y || true
+gh_install mesa-vulkan-drivers mesa-va-drivers
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source AMD fallback installed"'''))
+
+    def feat_intel_swap(self):
+        return Resolved(install=self.script(self.refresh_lines(), r'''
+gh_install mesa-vulkan-drivers mesa-va-drivers
+gh_avail intel-media-va-driver && gh_install intel-media-va-driver || true
+gh_initramfs
+echo "SWAP_VERIFY_OK: Mesa/open-source Intel fallback installed"'''))
 
     # ── AMD / Intel ─────────────────────────────────────────────────────────
     def feat_amd_ddx(self):
