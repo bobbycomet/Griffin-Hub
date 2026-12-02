@@ -7472,23 +7472,25 @@ class HW_CPUTab(QWidget):
 
     def _refresh(self):
         self.refresh_btn.setEnabled(False)
-        out, _ = _gh_run("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null")
+        cpu_ids = self._cpufreq_cpu_ids()
+        sample_id = cpu_ids[0] if cpu_ids else 0
+        sample_dir = f"/sys/devices/system/cpu/cpu{sample_id}/cpufreq"
+        out, _ = _gh_run(f"cat {sample_dir}/scaling_governor 2>/dev/null")
         current = out.strip() or "unknown"
-        avail, _ = _gh_run("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_available_governors 2>/dev/null")
+        avail, _ = _gh_run(f"cat {sample_dir}/scaling_available_governors 2>/dev/null")
         available = avail.split() if avail else list(self.GOVERNOR_NAMES.keys())
-        freq_khz, _ = _gh_run("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null")
+        freq_khz, _ = _gh_run(f"cat {sample_dir}/scaling_cur_freq 2>/dev/null")
         try:
             freq_mhz = int(freq_khz) // 1000
         except Exception:
             freq_mhz = 0
-        max_khz, _ = _gh_run("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null")
-        min_khz, _ = _gh_run("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_min_freq 2>/dev/null")
+        max_khz, _ = _gh_run(f"cat {sample_dir}/scaling_max_freq 2>/dev/null")
+        min_khz, _ = _gh_run(f"cat {sample_dir}/scaling_min_freq 2>/dev/null")
         try:
             max_mhz = int(max_khz) // 1000
             min_mhz = int(min_khz) // 1000
         except Exception:
             max_mhz = min_mhz = 0
-        cpu_count, _ = _gh_run("nproc")
 
         while self.status_grid.count():
             item = self.status_grid.takeAt(0)
@@ -7497,7 +7499,8 @@ class HW_CPUTab(QWidget):
 
         name, color, _ = self.GOVERNOR_NAMES.get(current, (current, COLORS['accent'], ""))
         self._add_status_row(0, "Active Governor", name, color)
-        self._add_status_row(1, "CPU Cores", cpu_count or "?", COLORS['text_primary'])
+        cpu_count = str(len(cpu_ids)) if cpu_ids else "?"
+        self._add_status_row(1, "CPU Cores", cpu_count, COLORS['text_primary'])
         if freq_mhz:
             self._add_status_row(2, "Current Frequency", f"{freq_mhz} MHz", COLORS['accent'])
         if max_mhz:
@@ -7521,6 +7524,25 @@ class HW_CPUTab(QWidget):
         val.setStyleSheet(f"color: {COLORS['text_primary']}; font-size: 14px; font-weight: 600; background: transparent;")
         self.status_grid.addWidget(lbl, row, 0)
         self.status_grid.addWidget(val, row, 1)
+
+    @staticmethod
+    def _cpufreq_cpu_ids():
+        """Return online CPU IDs that expose a writable cpufreq governor."""
+        cpu_ids = []
+        cpu_root = Path("/sys/devices/system/cpu")
+        try:
+            candidates = sorted(
+                cpu_root.glob("cpu[0-9]*"),
+                key=lambda p: int(p.name.removeprefix("cpu")) if p.name.removeprefix("cpu").isdigit() else 10**9,
+            )
+        except Exception:
+            candidates = []
+        for cpu_dir in candidates:
+            if (cpu_dir / "cpufreq" / "scaling_governor").is_file():
+                suffix = cpu_dir.name.removeprefix("cpu")
+                if suffix.isdigit():
+                    cpu_ids.append(int(suffix))
+        return cpu_ids
 
     def _check_power_daemons(self):
         """Warn when a power service (power-profiles-daemon, tuned, TLP ...) may override the governor."""
@@ -7551,14 +7573,15 @@ class HW_CPUTab(QWidget):
         self.apply_btn.setEnabled(False)
         self.status_msg.setText("Applying governor…")
         self.status_msg.setStyleSheet(f"color: {COLORS['accent']}; font-size: 14px; font-weight: 600;")
-        cpu_count, _ = _gh_run("nproc")
-        try:
-            n = int(cpu_count)
-        except Exception:
-            n = 1
+        cpu_ids = self._cpufreq_cpu_ids()
+        if not cpu_ids:
+            self.apply_btn.setEnabled(True)
+            self.status_msg.setText("✗  No CPUs with cpufreq control are available.")
+            self.status_msg.setStyleSheet(f"color: {COLORS['error']}; font-size: 14px; font-weight: 600;")
+            return
         cmds = " && ".join(
-            f"echo {gov} > /sys/devices/system/cpu/cpu{i}/cpufreq/scaling_governor"
-            for i in range(n)
+            f"echo {shlex.quote(gov)} > /sys/devices/system/cpu/cpu{i}/cpufreq/scaling_governor"
+            for i in cpu_ids
         )
         w = GriffinWorker(cmds, use_pkexec=True)
         w.result.connect(self._gov_done)
@@ -7673,8 +7696,10 @@ class HW_GPUTab(QWidget):
         lspci, _ = _gh_run("lspci | grep -iE 'VGA|3D|Display'")
         lines = [l.strip() for l in lspci.splitlines() if l.strip()]
 
-        if not gpus or not lines:
-            self.gpu_info_layout.addWidget(_gh_body_label("No GPU detected via lspci.", muted=True))
+        if not gpus:
+            self.gpu_info_layout.addWidget(_gh_body_label(
+                "No GPU detected via sysfs or lspci.", muted=True
+            ))
             self.rescan_btn.setEnabled(True)
             return
 
@@ -7687,8 +7712,22 @@ class HW_GPUTab(QWidget):
         )
         self.gpu_info_layout.addWidget(_gh_body_label(chassis_label, muted=True))
 
-        for line in lines:
-            self.gpu_info_layout.addWidget(_gh_body_label(f"🖥  {line}"))
+        if lines:
+            for line in lines:
+                self.gpu_info_layout.addWidget(_gh_body_label(f"🖥  {line}"))
+        else:
+            for gpu in gpus:
+                vendor_name = {
+                    "nvidia": "NVIDIA",
+                    "amd": "AMD",
+                    "intel": "Intel",
+                    "unknown": "Unknown",
+                }.get(gpu["vendor"], "Unknown")
+                kind = "Discrete" if gpu.get("discrete") else "Integrated"
+                self.gpu_info_layout.addWidget(_gh_body_label(
+                    f"🖥  {vendor_name} GPU ({kind}; lspci details unavailable)",
+                    muted=True,
+                ))
 
         # Tag each detected GPU as discrete/integrated so a laptop with
         # hybrid graphics (e.g. Intel iGPU + NVIDIA dGPU) shows BOTH,
