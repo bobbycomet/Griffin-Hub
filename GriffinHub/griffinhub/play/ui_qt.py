@@ -139,17 +139,26 @@ class Signals(QObject):
 
 
 class ApplyWorker(QRunnable):
-    def __init__(self, win: "MainWindow", game, dry, admin, force):
+    def __init__(self, win: "MainWindow", game, dry, admin, force, proton_override, ge_pin):
         super().__init__()
         self.win = win
         self.game = game
         self.dry = dry
         self.admin = admin
         self.force = force
+        self.proton_override = proton_override
+        self.ge_pin = ge_pin
 
     def run(self):
         try:
-            self.win._apply_body(self.game, self.dry, self.admin, self.force)
+            self.win._apply_body(
+                self.game,
+                self.dry,
+                self.admin,
+                self.force,
+                proton_override=self.proton_override,
+                ge_pin=self.ge_pin,
+            )
         except Exception as e:
             self.win.signals.log.emit(f"! Error: {e}")
             self.win.signals.next_step.emit(f"Error: {e}")
@@ -260,7 +269,7 @@ class MainWindow(QMainWindow):
                     return  # window was closed while the lookup was running
         threading.Thread(target=w, daemon=True).start()
 
-    def plan(self, g, launch_override=None):
+    def plan(self, g, launch_override=None, proton_override=None):
         fam = self.env["family"]
         ov = g.get("distro_overrides", {}).get(fam, {})
         prof = self.db["distro_profiles"].get(fam, {})
@@ -285,7 +294,7 @@ class MainWindow(QMainWindow):
         live_tier = (self.pdb.get(a) or {}).get("tier")
         if core.is_native_linux(live_tier, proton):
             proton = "native"
-        pov = self.proton_ov.currentText()
+        pov = proton_override if proton_override is not None else self.proton_ov.currentText()
         if pov and pov != "(database)":
             proton = pov
         return dict(
@@ -684,7 +693,15 @@ class MainWindow(QMainWindow):
                     "Continue anyway? (May still fail to run.)"
             ) != QMessageBox.StandardButton.Yes:
                 return
-        worker = ApplyWorker(self, g, self.dry, self.sysx.isChecked(), self.force_vdf.isChecked())
+        worker = ApplyWorker(
+            self,
+            g,
+            self.dry,
+            self.sysx.isChecked(),
+            self.force_vdf.isChecked(),
+            self.proton_ov.currentText(),
+            self.ge_pin.currentText(),
+        )
         self.pool.start(worker)
 
     def run_cmd(self, cmd, dry):
@@ -710,10 +727,10 @@ class MainWindow(QMainWindow):
         log("! Prefix not detected in time. Close the game and Apply again later.")
         return False
 
-    def _apply_body(self, g, dry, admin, force=False):
+    def _apply_body(self, g, dry, admin, force=False, proton_override=None, ge_pin=None):
         """Worker-thread apply (same pipeline as before; logs via signals)."""
         L = self.log
-        p = self.plan(g)
+        p = self.plan(g, proton_override=proton_override)
         a = str(g["appid"])
         root = self.root_dir
         L(f"--- {g['name']} {'(preview)' if dry else ''} ---")
@@ -725,7 +742,7 @@ class MainWindow(QMainWindow):
                 L("! Reported as not working: " + g.get("notes", ""))
             tool, kind = None, p["proton"]
             if kind == "ge":
-                pin = self.ge_pin.currentText()
+                pin = ge_pin
                 pin = None if not pin or pin == "(latest)" else pin
                 try:
                     tool = core.install_ge(root, L, dry, pin=pin)
@@ -873,6 +890,10 @@ class MainWindow(QMainWindow):
                 f"for {g['name']}.\n\nContinue?"
         ) != QMessageBox.StandardButton.Yes:
             return
+        admin = self.sysx.isChecked()
+        force = self.force_vdf.isChecked()
+        proton_override = self.proton_ov.currentText()
+        ge_pin = self.ge_pin.currentText()
 
         def work():
             self.log("Requesting Steam to quit…")
@@ -891,7 +912,14 @@ class MainWindow(QMainWindow):
                 self.signals.banner.emit()
                 return
             self.signals.banner.emit()
-            self._apply_body(g, False, self.sysx.isChecked(), self.force_vdf.isChecked())
+            self._apply_body(
+                g,
+                False,
+                admin,
+                force,
+                proton_override=proton_override,
+                ge_pin=ge_pin,
+            )
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1078,11 +1106,12 @@ class MainWindow(QMainWindow):
             self.signals.next_step.emit("Next: close Steam, then click Reuse last good again.")
             QMessageBox.warning(self, "Steam is running", "Close Steam first, then try again.")
             return
+        force_vdf = self.force_vdf.isChecked()
 
         def work():
             try:
                 core.write_steam(self.root_dir, a, hist["launch"], hist.get("tool"), self.log,
-                                 force=self.force_vdf.isChecked())
+                                 force=force_vdf)
                 core.history_record(a, hist["launch"], hist.get("tool"), source="reuse")
                 self.history = core.history_load()
                 self.last_applied[a] = hist
@@ -1155,19 +1184,22 @@ class MainWindow(QMainWindow):
             self.signals.next_step.emit("Next: close Steam, then Use suggested opts again.")
             QMessageBox.warning(self, "Steam is running", "Close Steam first.")
             return
+        proton_override = self.proton_ov.currentText()
+        ge_pin = self.ge_pin.currentText()
+        force_vdf = self.force_vdf.isChecked()
 
         def work():
             try:
                 tool = None
-                if self.proton_ov.currentText() == "ge" or g.get("proton") == "ge":
-                    pin = self.ge_pin.currentText()
+                if proton_override == "ge" or g.get("proton") == "ge":
+                    pin = ge_pin
                     pin = None if pin == "(latest)" else pin
                     try:
                         tool = core.install_ge(self.root_dir, self.log, False, pin=pin)
                     except Exception as e:
                         self.log(f"! {e}")
                 core.write_steam(self.root_dir, a, s["launchOptions"], tool, self.log,
-                                 force=self.force_vdf.isChecked())
+                                 force=force_vdf)
                 self.last_applied[a] = {
                     "launch": s["launchOptions"], "tool": tool,
                     "at": time.strftime("%Y-%m-%d %H:%M:%S"),
