@@ -42,6 +42,41 @@ for key in ("xone", "xpadneo", "xpad-noone", "paroj/xpad", "hid-tmff2", "ps-cont
     cmd = hw_ctrl.get_install_command(key)
     check(cmd and "sudo " not in cmd and "$HOME" not in cmd, "controllers.get_install_command(%s) -> native script via module" % key)
 
+# CPU governor writes must follow cpufreq-capable CPU directories, not process affinity (nproc).
+cpu_ids = g.HW_CPUTab._cpufreq_cpu_ids()
+check(isinstance(cpu_ids, list), "CPU tab enumerates cpufreq CPU directories")
+import inspect as _inspect
+_cpu_apply_src = _inspect.getsource(g.HW_CPUTab._apply_governor)
+check("_cpufreq_cpu_ids()" in _cpu_apply_src and "nproc" not in _cpu_apply_src,
+      "CPU tab apply no longer relies on nproc")
+
+# GPU detection must remain usable when lspci is unavailable but sysfs found a GPU.
+_orig_reset = g.HardwareProbe.reset_cache
+_orig_gpus = g.HardwareProbe.gpus
+_orig_primary = g.HardwareProbe.primary_gpu
+_orig_chassis = g.HardwareProbe.chassis_type
+_orig_run = g._gh_run
+g.HardwareProbe.reset_cache = classmethod(lambda cls: None)
+g.HardwareProbe.gpus = classmethod(lambda cls: ({
+    "drm_card": "card0", "vendor": "nvidia", "pci_id": "0x10de",
+    "discrete": True, "boot_vga": True,
+},))
+g.HardwareProbe.primary_gpu = classmethod(lambda cls: cls.gpus()[0])
+g.HardwareProbe.chassis_type = classmethod(lambda cls: "desktop")
+g._gh_run = lambda cmd: ("", 127) if "lspci" in cmd else _orig_run(cmd)
+gpu_fallback = g.HW_GPUTab()
+for _ in range(5): app.processEvents(); time.sleep(0.05)
+gpu_fallback._detect()
+for _ in range(5): app.processEvents(); time.sleep(0.05)
+gpu_text = " ".join(l.text() for l in gpu_fallback.findChildren(QLabel))
+check("lspci details unavailable" in gpu_text and "NVIDIA Driver Options" in gpu_text,
+      "GPU tab retains NVIDIA options when lspci is unavailable")
+g._gh_run = _orig_run
+g.HardwareProbe.reset_cache = _orig_reset
+g.HardwareProbe.gpus = _orig_gpus
+g.HardwareProbe.primary_gpu = _orig_primary
+g.HardwareProbe.chassis_type = _orig_chassis
+
 g.GT_KERNEL_BIN = pathlib.Path(os.environ["HOME"]) / "kernel-autotune"
 w = g.MainWindow(); w.show()
 for _ in range(20): app.processEvents(); time.sleep(0.05)
