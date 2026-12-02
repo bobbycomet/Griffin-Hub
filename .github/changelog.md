@@ -1,3 +1,15 @@
+## Griffin Hub 2.0.1
+
+### Bug fixes
+
+- CPU governors are now applied only to CPUs that expose cpufreq controls, instead of relying on the system-wide `nproc` affinity.
+- GPU driver options remain available when `lspci` is missing and sysfs GPU detection succeeds.
+- Added focused smoke coverage for CPU cpufreq fallback and sysfs GPU fallback detection.
+- Failed Griffin Game Tweaks tab loads can now be retried.
+- Griffin Play now reports Steam configuration write failures instead of falsely showing success.
+- Griffin Play captures UI control values on the Qt UI thread before background workers run.
+- Steam-running detection now identifies additional Steam process layouts and launchers.
+
 ## Bumped the version to 2.0.0 and added a wiki. What was planned as 1.1.0 is now 2.0, so all features are listed below.
 
 ## Griffin Hub 1.1.0 is being worked on. What to expect: Griffin Play, this is a feature being added. What was originally going to be a standalone tool, will now be included in Griffin Hub. Griffin Play is essentially a ProtonDB tool (no affiliation). Branding image will also change to have the Grix mascot for better brand cohesion.

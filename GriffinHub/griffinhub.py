@@ -4,7 +4,7 @@ Griffin Hub - Linux System Tuning & Hardware Utility
 A PyQt6 desktop app for tuning your gaming/desktop Linux system and
 managing hardware (CPU, GPU, controllers, WiFi), extensible via plugins.
 
-Version: 2.0.0
+Version: 2.0.1
 
 Requirements:
     pip install PyQt6
@@ -140,7 +140,7 @@ from enum import Enum
 # ─────────────────────────────────────────────
 
 APP_NAME    = "Griffin Hub"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.0.1"
 APP_ICON_NAME = "griffinhub.png"
 APP_LOGO_NAME = "griffinhub-56.png"   # small crisp logo for the sidebar
 BASE_DIR    = Path.home() / ".local" / "share" / "griffinhub"
