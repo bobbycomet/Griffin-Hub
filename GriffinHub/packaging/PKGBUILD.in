@@ -5,8 +5,7 @@ pkgrel=1
 pkgdesc="@SUMMARY@"
 arch=('any')
 url="@HOMEPAGE@"
-# TODO: the sources declare no license - set the real one (e.g. 'GPL3', 'MIT') and ship its text.
-license=('custom')
+license=('GPL-3.0-only')
 depends=('python>=3.10' 'python-pyqt6' 'python-requests' 'polkit')
 optdepends=('winetricks: Game Tweaks (it also downloads its own verified copy)'
             'cabextract: Game Tweaks winetricks verbs'
@@ -32,4 +31,5 @@ package() {
     install -d "$pkgdir/usr/share/icons"
     cp -a packaging/icons/hicolor "$pkgdir/usr/share/icons/"
   fi
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/griffinhub/LICENSE"
 }

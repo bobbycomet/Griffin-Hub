@@ -5204,7 +5204,7 @@ class SystemTuneWorker(QThread):
         if self._cancelled:
             return False, "Cancelled"
         if root:
-            cmd = ["pkexec"] + cmd
+            cmd = ["pkexec"] + _gt_pkexec_prefix() + cmd
         try:
             proc = subprocess.run(
                 cmd,
@@ -5294,7 +5294,16 @@ class SystemTuneWorker(QThread):
 
     def _setup_zram(self, ratio: int, algo: str) -> bool:
         if ratio <= 0:
-            self.log.emit("  ℹ  ZRAM: disabled (ratio=0)")
+            self._run(["swapoff", "/dev/zram0"], root=True)
+            reset_file = Path("/sys/block/zram0/reset")
+            if reset_file.exists():
+                ok, out = self._run(
+                    ["tee", str(reset_file)], root=True, input_text="1\n"
+                )
+                if not ok:
+                    self.log.emit(f"  ✗  ZRAM disable: {out}")
+                    return False
+            self.log.emit("  ✓  ZRAM: disabled")
             return True
         # Compute size
         try:
@@ -5362,7 +5371,7 @@ class SystemTuneWorker(QThread):
             else:
                 self.log.emit(f"  ✗  qdisc {qdisc} → {iface}: {out}")
                 ok2 = False
-        return ok1
+        return ok1 and ok2
 
     # ── main entry point ──────────────────────────────────────────────────────
 
