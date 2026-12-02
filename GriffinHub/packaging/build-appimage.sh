@@ -10,6 +10,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SRC="$(cd "$HERE/.." && pwd)"
+REPO_ROOT="$(cd "$SRC/.." && pwd)"
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/griffinhub/__init__.py")"
 APPV="$(sed -n 's/^APP_VERSION = "\(.*\)"/\1/p' "$SRC/griffinhub.py")"
 [ -n "$VERSION" ] && [ "$VERSION" = "$APPV" ] || { echo "version mismatch: package=$VERSION griffinhub.py=$APPV"; exit 1; }
@@ -52,6 +53,7 @@ fi
 
 echo "==> Application sources"
 cp "$SRC/griffinhub.py" "$SRC/griffinhub.png" "$SRC/griffinhub-56.png" "$APPDIR/usr/src/"
+cp "$REPO_ROOT/LICENSE" "$APPDIR/usr/src/LICENSE"
 cp -a "$SRC/griffinhub" "$APPDIR/usr/src/griffinhub"
 cp -a "$SRC/griffin" "$APPDIR/usr/src/griffin"      # Griffin Game Tweaks
 find "$APPDIR/usr/src" -name __pycache__ -prune -exec rm -rf {} +

@@ -7,7 +7,6 @@ Name:           griffinhub
 Version:        @VERSION@
 Release:        1
 Summary:        @SUMMARY@
-# TODO: the sources declare no license - set the real SPDX id before public distribution.
 License:        @LICENSE@
 URL:            @HOMEPAGE@
 Source0:        %{name}-%{version}.tar.gz
@@ -38,6 +37,7 @@ find %{buildroot} -name __pycache__ -prune -exec rm -rf {} +
 install -Dm755 packaging/griffinhub.sh %{buildroot}/usr/bin/griffinhub
 install -Dm644 packaging/griffinhub.desktop %{buildroot}/usr/share/applications/griffinhub.desktop
 install -Dm644 griffinhub.png %{buildroot}/usr/share/pixmaps/griffinhub.png
+install -Dm644 LICENSE %{buildroot}/usr/share/licenses/griffinhub/LICENSE
 if [ -d packaging/icons/hicolor ]; then
   mkdir -p %{buildroot}/usr/share/icons
   cp -a packaging/icons/hicolor %{buildroot}/usr/share/icons/
@@ -55,6 +55,7 @@ if [ "$1" -eq 0 ]; then rm -rf /usr/lib/griffinhub || :; fi
 /usr/share/applications/griffinhub.desktop
 /usr/share/pixmaps/griffinhub.png
 /usr/share/icons/hicolor/*/apps/griffinhub.png
+%license /usr/share/licenses/griffinhub/LICENSE
 
 %changelog
 * Wed Oct 28 2026 Bobby Comet <bobbycomet@users.noreply.github.com> - @VERSION@-1

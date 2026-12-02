@@ -1,6 +1,7 @@
 # sourced by the build scripts
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC="$(cd "$HERE/.." && pwd)"
+REPO_ROOT="$(cd "$SRC/.." && pwd)"
 # shellcheck disable=SC1091
 . "$HERE/pkg.env"
 VERSION="$(sed -n 's/^__version__ = "\(.*\)"/\1/p' "$SRC/griffinhub/__init__.py")"
@@ -15,6 +16,7 @@ stage_app() {
   local dest="$1"
   install -d "$dest"
   cp "$SRC/griffinhub.py" "$SRC/griffinhub.png" "$SRC/griffinhub-56.png" "$dest/"
+  cp "$REPO_ROOT/LICENSE" "$dest/LICENSE"
   cp -a "$SRC/griffinhub" "$dest/griffinhub"
   cp -a "$SRC/griffin" "$dest/griffin"          # Griffin Game Tweaks (sub-tab of Griffin Play)
   find "$dest" -name __pycache__ -prune -exec rm -rf {} +

@@ -12,6 +12,7 @@ elif [ -d "$HERE/icons/hicolor" ]; then :; else echo "note: PyQt6 not available,
 STAGE="$BUILD/tarball/$PKG_NAME-$VERSION"; rm -rf "$BUILD/tarball"; mkdir -p "$STAGE"
 rsync_ex() { tar -C "$SRC" --exclude='./build' --exclude='./dist' --exclude='__pycache__' --exclude='*.pyc' -cf - . | tar -C "$STAGE" -xf -; }
 rsync_ex
+install -m644 "$REPO_ROOT/LICENSE" "$STAGE/LICENSE"
 TGZ="$OUT/$PKG_NAME-$VERSION.tar.gz"
 tar -C "$BUILD/tarball" --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$SOURCE_DATE_EPOCH" -czf "$TGZ" "$PKG_NAME-$VERSION"
 echo "Built: $TGZ"

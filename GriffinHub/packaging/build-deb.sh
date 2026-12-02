@@ -6,7 +6,8 @@ ROOT="$BUILD/deb/${PKG_NAME}_${VERSION}-1_all"; rm -rf "$BUILD/deb"; mkdir -p "$
 stage_app "$ROOT/usr/lib/griffinhub"
 stage_desktop "$ROOT"
 D="$ROOT/usr/share/doc/griffinhub"; install -d "$D"
-printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: Griffin Hub\nSource: %s\n\nFiles: *\nCopyright: Bobby Comet\nLicense: Unspecified\n %s\n' "$PKG_HOMEPAGE" "$PKG_LICENSE_TEXT" > "$D/copyright"
+printf 'Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/\nUpstream-Name: Griffin Hub\nSource: %s\n\nFiles: *\nCopyright: Bobby Comet\nLicense: GPL-3.0-only\n %s\n' "$PKG_HOMEPAGE" "$PKG_LICENSE_TEXT" > "$D/copyright"
+install -m644 "$REPO_ROOT/LICENSE" "$D/LICENSE"
 printf 'griffinhub (%s-1) unstable; urgency=medium\n\n  * Griffin Game Tweaks sub-tab; new icons; distro modules; plugin API v2; packaging.\n\n -- %s  %s\n' "$VERSION" "$PKG_MAINTAINER" "$(date -R -d "@$SOURCE_DATE_EPOCH")" | gzip -9n > "$D/changelog.Debian.gz"
 SIZE=$(du -sk "$ROOT/usr" | cut -f1)
 cat > "$ROOT/DEBIAN/control" <<CTL
