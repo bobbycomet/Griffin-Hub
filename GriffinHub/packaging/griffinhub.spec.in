@@ -14,9 +14,9 @@ BuildArch:      noarch
 Requires:       python3 >= 3.10
 Requires:       (python3-pyqt6 or python3-qt6 or python3-PyQt6)
 Requires:       python3-requests
+Requires:       (python3-pyyaml or python3-PyYAML)
 Requires:       polkit
 Recommends:     python3-psutil
-Recommends:     (python3-pyyaml or python3-PyYAML)
 Recommends:     dkms
 Suggests:       winetricks
 Recommends:     cabextract
