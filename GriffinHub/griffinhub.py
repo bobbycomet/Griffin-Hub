@@ -9023,7 +9023,13 @@ class DashboardSamplerThread(QThread):
                      "--format=csv,noheader,nounits"],
                     stderr=subprocess.DEVNULL, timeout=3,
                 ).decode().strip()
-                util, mem_used, mem_total, temp = [x.strip() for x in out.split(",")]
+                rows = [line for line in out.splitlines() if line.strip()]
+                if not rows:
+                    return None
+                fields = [x.strip() for x in rows[0].split(",")]
+                if len(fields) != 4:
+                    return None
+                util, mem_used, mem_total, temp = fields
                 return {
                     "percent": float(util),
                     "vram_used_gb": float(mem_used) / 1024,
@@ -9429,9 +9435,11 @@ class DashboardPage(QWidget):
             self._gauge_gpu.set_value(None, "not available")
             self._chart_gpu.add_sample(None)
 
-        if gpu and gpu.get("vram_total_gb"):
-            vram_pct = 100.0 * gpu["vram_used_gb"] / gpu["vram_total_gb"]
-            self._gauge_vram.set_value(vram_pct / 100, f'{gpu["vram_used_gb"]:.1f} / {gpu["vram_total_gb"]:.0f} GB')
+        vram_used = gpu.get("vram_used_gb") if gpu else None
+        vram_total = gpu.get("vram_total_gb") if gpu else None
+        if vram_used is not None and vram_total is not None and vram_total > 0:
+            vram_pct = 100.0 * vram_used / vram_total
+            self._gauge_vram.set_value(vram_pct / 100, f'{vram_used:.1f} / {vram_total:.0f} GB')
             self._chart_vram.add_sample(vram_pct)
         else:
             self._gauge_vram.set_value(None, "not available")
