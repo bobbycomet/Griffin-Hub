@@ -78,6 +78,25 @@ g.HardwareProbe.gpus = _orig_gpus
 g.HardwareProbe.primary_gpu = _orig_primary
 g.HardwareProbe.chassis_type = _orig_chassis
 
+# nvidia-smi returns one CSV row per GPU; dashboard sampling must retain a
+# usable reading instead of discarding the whole sample on multi-GPU systems.
+_orig_vendor = g.HardwareProbe.gpu_vendor
+_orig_check_output = g.subprocess.check_output
+g.HardwareProbe.gpu_vendor = classmethod(lambda cls: "nvidia")
+g.subprocess.check_output = lambda *a, **k: (
+    b"48, 2048, 8192, 61\n72, 4096, 16384, 70\n"
+)
+nvidia_metrics = g.DashboardSamplerThread._gpu_metrics()
+check(
+    nvidia_metrics is not None
+    and nvidia_metrics["percent"] == 48
+    and nvidia_metrics["vram_used_gb"] == 2
+    and nvidia_metrics["vram_total_gb"] == 8,
+    "Dashboard samples NVIDIA metrics when nvidia-smi returns multiple GPU rows",
+)
+g.HardwareProbe.gpu_vendor = _orig_vendor
+g.subprocess.check_output = _orig_check_output
+
 g.GT_KERNEL_BIN = pathlib.Path(os.environ["HOME"]) / "kernel-autotune"
 w = g.MainWindow(); w.show()
 for _ in range(20): app.processEvents(); time.sleep(0.05)
