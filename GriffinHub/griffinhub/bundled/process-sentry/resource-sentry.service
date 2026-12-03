@@ -13,6 +13,7 @@ RestartSec=5
 # Exit 78 = a required Python module (yaml/psutil) is missing, or another
 # instance is running; retrying can't fix that, so don't loop.
 RestartPreventExitStatus=78
+Delegate=cpu io
 
 [Install]
 WantedBy=multi-user.target

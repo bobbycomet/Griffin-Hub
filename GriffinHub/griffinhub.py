@@ -4,7 +4,7 @@ Griffin Hub - Linux System Tuning & Hardware Utility
 A PyQt6 desktop app for tuning your gaming/desktop Linux system and
 managing hardware (CPU, GPU, controllers, WiFi), extensible via plugins.
 
-Version: 2.0.1
+Version: 2.1.0
 
 Requirements:
     pip install PyQt6
@@ -140,7 +140,7 @@ from enum import Enum
 # ─────────────────────────────────────────────
 
 APP_NAME    = "Griffin Hub"
-APP_VERSION = "2.0.1"
+APP_VERSION = "2.1.0"
 APP_ICON_NAME = "griffinhub.png"
 APP_LOGO_NAME = "griffinhub-56.png"   # small crisp logo for the sidebar
 BASE_DIR    = Path.home() / ".local" / "share" / "griffinhub"
@@ -206,6 +206,7 @@ def _yaml_dump(obj: Any) -> str:
 GT_SENTRY_CONFIG     = Path("/etc/process-sentry/config.yaml")
 GT_SENTRY_BIN        = Path("/usr/local/bin/sentryv3.py")
 GT_SENTRY_SERVICE    = "resource-sentry.service"
+GT_SENTRY_VERSION    = "3.3.0"
 # Optional live stats the daemon may write (mirrors kernel-autotune's
 # state.json convention). Not guaranteed to exist — the Dashboard degrades
 # to "—" for anything it can't read from here rather than inventing numbers.
@@ -271,21 +272,26 @@ def gt_detect_init() -> str:
 
 def gt_install_process_sentry() -> tuple[bool, str]:
     """
-    Install Process Sentry v3 from bundled files for systemd, OpenRC, or runit.
+    Install Process Sentry 3.3.0 from bundled files for systemd, OpenRC, or runit.
     """
     bin_src = gt_bundled_file("process-sentry", "sentryv3.py")
+    config_src = gt_bundled_file("process-sentry", "config.yaml")
     svc_src = gt_bundled_file("process-sentry", "resource-sentry.service")
     openrc_src = gt_bundled_file("process-sentry", "resource-sentry.openrc")
     runit_run = gt_bundled_file("process-sentry", "runit", "run")
     runit_finish = gt_bundled_file("process-sentry", "runit", "finish")
     if not bin_src:
         return False, f"Bundled sentryv3.py not found under {gt_bundled_root()}"
+    if not config_src:
+        return False, f"Bundled Process Sentry config.yaml not found under {gt_bundled_root()}"
     import tempfile
     with tempfile.TemporaryDirectory(prefix="gh-sentry-") as td:
         td_path = Path(td)
         bin_tmp = td_path / "sentryv3.py"
         shutil.copy2(bin_src, bin_tmp)
         bin_tmp.chmod(0o755)
+        config_tmp = td_path / "config.yaml"
+        shutil.copy2(config_src, config_tmp)
         # Optional unit files
         parts = []
         if svc_src:
@@ -308,22 +314,11 @@ def gt_install_process_sentry() -> tuple[bool, str]:
 set -e
 {env_exports}
 BIN={gt_shlex_quote(str(bin_tmp))}
+CONFIG={gt_shlex_quote(str(config_tmp))}
 install -d /usr/local/bin /etc/process-sentry /var/lib/process-sentry /var/log
 install -m 755 "$BIN" /usr/local/bin/sentryv3.py
 if [ ! -f /etc/process-sentry/config.yaml ]; then
-  cat > /etc/process-sentry/config.yaml << 'YAMLEOF'
-# Process Sentry v3 — default config (edit as needed)
-intervals:
-  base: 5.0
-  min: 1.0
-  max: 15.0
-  ema_alpha: 0.3
-thresholds:
-  cpu_percent: 50.0
-  io_mbps: 25.0
-  memory_percent: 18.0
-  memory_pressure_avg10: 10.0
-YAMLEOF
+  install -m 644 "$CONFIG" /etc/process-sentry/config.yaml
 fi
 # Detect init and enable
 if [ -d /run/systemd/system ] && command -v systemctl >/dev/null; then
@@ -5955,12 +5950,12 @@ class _GtSentryTab(QWidget):
 
         def build(layout):
             layout.addWidget(gt_info_box(
-                "ProcessSentry watches all running processes and throttles those that "
+                f"ProcessSentry {GT_SENTRY_VERSION} watches all running processes and throttles those that "
                 "misbehave (excessive CPU, I/O, or memory). Detects GameMode and leaves "
                 "game processes completely alone. Learns chronic offenders and pre-throttles them."
             ))
             self._svc = GtServiceControlGroup(
-                GT_SENTRY_SERVICE, "ProcessSentry v3 Service",
+                GT_SENTRY_SERVICE, f"ProcessSentry {GT_SENTRY_VERSION} Service",
                 "Controls the background daemon."
             )
             layout.addWidget(self._svc)
@@ -5968,10 +5963,11 @@ class _GtSentryTab(QWidget):
             ic = install_card.body()
             ic.addWidget(gt_info_box(
                 "Process Sentry is a separate companion daemon. Griffin Hub can install "
-                "the bundled sentryv3.py and systemd unit when you click Install. "
+                f"the bundled sentryv3.py {GT_SENTRY_VERSION}, its default config, "
+                "and init-system service files when you click Install. "
                 "Requires root via PolicyKit. Source: github.com/bobbycomet/Process-Sentry"
             ))
-            self._sentry_install_btn = QPushButton("Install Process Sentry v3")
+            self._sentry_install_btn = QPushButton(f"Install Process Sentry {GT_SENTRY_VERSION}")
             self._sentry_install_btn.clicked.connect(self._install_sentry)
             ic.addWidget(self._sentry_install_btn)
             self._sentry_install_status = QLabel("")
@@ -6014,10 +6010,12 @@ class _GtSentryTab(QWidget):
             self._io_thresh   = QDoubleSpinBox(); self._io_thresh.setRange(1, 500);    self._io_thresh.setSuffix(" MB/s")
             self._mem_thresh  = QDoubleSpinBox(); self._mem_thresh.setRange(1, 100);   self._mem_thresh.setSuffix(" %")
             self._psi_thresh  = QDoubleSpinBox(); self._psi_thresh.setRange(0, 100);   self._psi_thresh.setSuffix(" avg10")
+            self._cpu_count_mode = QComboBox(); self._cpu_count_mode.addItems(["logical", "physical"])
             tf.addRow("CPU % per process:", self._cpu_thresh)
             tf.addRow("I/O bandwidth:", self._io_thresh)
             tf.addRow("Memory % per process:", self._mem_thresh)
             tf.addRow("PSI memory pressure (0=disable):", self._psi_thresh)
+            tf.addRow("CPU count for normalization:", self._cpu_count_mode)
             layout.addWidget(thr)
 
             # ── Predictive Throttling ────────────────────────────────────
@@ -6047,14 +6045,14 @@ class _GtSentryTab(QWidget):
             # ── Cgroup v2 Integration ────────────────────────────────────
             cg = Card("Cgroup v2 Integration")
             cgf = QFormLayout(); cg.set_body_layout(cgf)
+            self._cgroup_enabled       = QCheckBox("Enable per-process cgroup throttling")
             self._cpu_quota_throttled = QSpinBox(); self._cpu_quota_throttled.setRange(1, 100);   self._cpu_quota_throttled.setSuffix(" %")
-            self._cpu_quota_normal    = QSpinBox(); self._cpu_quota_normal.setRange(1, 100);      self._cpu_quota_normal.setSuffix(" %")
+            self._cpu_weight_throttled = QSpinBox(); self._cpu_weight_throttled.setRange(1, 10000)
             self._io_weight_throttled = QSpinBox(); self._io_weight_throttled.setRange(1, 10000)
-            self._io_weight_normal    = QSpinBox(); self._io_weight_normal.setRange(1, 10000)
+            cgf.addRow("", self._cgroup_enabled)
             cgf.addRow("CPU quota (throttled):", self._cpu_quota_throttled)
-            cgf.addRow("CPU quota (normal):", self._cpu_quota_normal)
+            cgf.addRow("CPU weight (throttled):", self._cpu_weight_throttled)
             cgf.addRow("IO weight (throttled):", self._io_weight_throttled)
-            cgf.addRow("IO weight (normal):", self._io_weight_normal)
             layout.addWidget(cg)
 
             # ── Exclusions ───────────────────────────────────────────────
@@ -6159,14 +6157,23 @@ class _GtSentryTab(QWidget):
         return [line.strip() for line in text.splitlines() if line.strip()]
 
     def _load_config(self):
-        if GT_SENTRY_CONFIG.exists():
-            try:
-                loaded = _yaml_safe_load(GT_SENTRY_CONFIG.read_text())
-                self._cfg = loaded if isinstance(loaded, dict) else {}
-            except Exception:
-                self._cfg = {}
-        else:
+        defaults_path = gt_bundled_file("process-sentry", "config.yaml")
+        try:
+            if defaults_path is None:
+                raise FileNotFoundError("Bundled Process Sentry config.yaml is missing")
+            defaults = _yaml_safe_load(defaults_path.read_text())
+            self._cfg = defaults if isinstance(defaults, dict) else {}
+            if GT_SENTRY_CONFIG.exists():
+                configured = _yaml_safe_load(GT_SENTRY_CONFIG.read_text())
+                if isinstance(configured, dict):
+                    for key, value in configured.items():
+                        if key in self._cfg and isinstance(self._cfg[key], dict) and isinstance(value, dict):
+                            self._cfg[key].update(value)
+                        else:
+                            self._cfg[key] = value
+        except Exception as exc:
             self._cfg = {}
+            QMessageBox.warning(self, "Process Sentry Config", f"Could not load configuration: {exc}")
 
     def _load_config_ui(self):
         self._load_config()
@@ -6189,6 +6196,8 @@ class _GtSentryTab(QWidget):
         self._io_thresh.setValue(fv(t,"io_mbps",25.0))
         self._mem_thresh.setValue(fv(t,"memory_percent",18.0))
         self._psi_thresh.setValue(fv(t,"memory_pressure_avg10",10.0))
+        idx = self._cpu_count_mode.findText(t.get("cpu_count_mode", "logical"))
+        if idx >= 0: self._cpu_count_mode.setCurrentIndex(idx)
 
         pred = c.get("prediction", {})
         self._history_size.setValue(iv(pred,"history_size",10))
@@ -6199,13 +6208,13 @@ class _GtSentryTab(QWidget):
         self._up_rate.setValue(fv(lrn,"up_rate",0.08))
         self._down_rate.setValue(fv(lrn,"down_rate",0.03))
         self._habit_cap.setValue(fv(lrn,"habit_cap",1.0))
-        self._decay_rate.setValue(fv(lrn,"decay_rate",0.0002))
+        self._decay_rate.setValue(fv(lrn,"decay_rate",0.001))
 
         cg = c.get("cgroup", {})
+        self._cgroup_enabled.setChecked(bool(cg.get("enabled", True)))
         self._cpu_quota_throttled.setValue(iv(cg,"cpu_quota_throttled",70))
-        self._cpu_quota_normal.setValue(iv(cg,"cpu_quota_normal",100))
+        self._cpu_weight_throttled.setValue(iv(cg,"cpu_weight_throttled",100))
         self._io_weight_throttled.setValue(iv(cg,"io_weight_throttled",10))
-        self._io_weight_normal.setValue(iv(cg,"io_weight_normal",100))
 
         excl = c.get("exclusions", {})
         self._never_touch.setPlainText(self._list_to_text(excl.get("never_touch_prefixes", [])))
@@ -6252,6 +6261,7 @@ class _GtSentryTab(QWidget):
             "cpu_percent": self._cpu_thresh.value(), "io_mbps": self._io_thresh.value(),
             "memory_percent": self._mem_thresh.value(),
             "memory_pressure_avg10": self._psi_thresh.value(),
+            "cpu_count_mode": self._cpu_count_mode.currentText(),
         })
 
         base.setdefault("prediction", {})
@@ -6269,10 +6279,10 @@ class _GtSentryTab(QWidget):
 
         base.setdefault("cgroup", {})
         base["cgroup"].update({
+            "enabled": self._cgroup_enabled.isChecked(),
             "cpu_quota_throttled": self._cpu_quota_throttled.value(),
-            "cpu_quota_normal": self._cpu_quota_normal.value(),
+            "cpu_weight_throttled": self._cpu_weight_throttled.value(),
             "io_weight_throttled": self._io_weight_throttled.value(),
-            "io_weight_normal": self._io_weight_normal.value(),
         })
 
         base.setdefault("exclusions", {})
@@ -6320,9 +6330,10 @@ class _GtSentryTab(QWidget):
         ok, msg = gt_install_process_sentry()
         if ok:
             self._sentry_install_status.setText(
-                "Installed: /usr/local/bin/sentryv3.py + resource-sentry.service (enabled)."
+                f"Installed Process Sentry {GT_SENTRY_VERSION}; check service status below."
             )
             self._sentry_install_status.setStyleSheet(f"color:{COLORS['success']};font-size:14px;")
+            self._load_config_ui()
             try:
                 if hasattr(self, "_svc") and hasattr(self._svc, "refresh"):
                     self._svc.refresh()
@@ -6491,6 +6502,24 @@ class _GtKernelTab(QWidget):
             zf.addRow("", self._cfg_zswap_enabled)
             layout.addWidget(zram)
 
+            policies = Card("Hardware Coexistence")
+            pcf = QFormLayout(); policies.set_body_layout(pcf)
+            self._cfg_zram_external_policy = QComboBox()
+            self._cfg_zram_external_policy.addItems(["takeover", "defer"])
+            self._cfg_zram_external_policy.setToolTip(
+                "Choose whether Kernel Autotune reconfigures ZRAM managed by another service."
+            )
+            self._cfg_cpu_tuning_policy = QComboBox()
+            self._cfg_cpu_tuning_policy.addItems(["auto", "force", "off"])
+            self._cfg_cpu_tuning_policy.setToolTip(
+                "Choose whether to respect another CPU power manager, override it, or skip CPU tuning."
+            )
+            self._cfg_auto_regen = QCheckBox("Regenerate when detected system details change")
+            pcf.addRow("External ZRAM policy:", self._cfg_zram_external_policy)
+            pcf.addRow("CPU tuning policy:", self._cfg_cpu_tuning_policy)
+            pcf.addRow("", self._cfg_auto_regen)
+            layout.addWidget(policies)
+
             sysc = Card("System")
             scf = QFormLayout(); sysc.set_body_layout(scf)
             self._cfg_numa_balancing = QCheckBox("Enable NUMA balancing")
@@ -6587,6 +6616,9 @@ class _GtKernelTab(QWidget):
         sc(self._cfg_io_hdd,"IO_SCHEDULER_HDD","bfq")
         sc(self._cfg_tcp,"TCP_CONGESTION","bbr")
         sc(self._cfg_qdisc,"NET_QDISC","fq")
+        sc(self._cfg_zram_external_policy,"ZRAM_EXTERNAL_POLICY","takeover")
+        sc(self._cfg_cpu_tuning_policy,"CPU_TUNING_POLICY","auto")
+        self._cfg_auto_regen.setChecked(cfg.get("AUTO_REGEN","1") == "1")
         self._cfg_zram_enabled.setChecked(cfg.get("ZRAM_ENABLED","1") == "1")
         self._cfg_zswap_enabled.setChecked(cfg.get("ZSWAP_ENABLED","0") == "1")
         self._cfg_numa_balancing.setChecked(cfg.get("NUMA_BALANCING","0") == "1")
@@ -6626,6 +6658,9 @@ class _GtKernelTab(QWidget):
             "IO_SCHEDULER_HDD": f'"{self._cfg_io_hdd.currentText()}"',
             "TCP_CONGESTION": f'"{self._cfg_tcp.currentText()}"',
             "NET_QDISC": f'"{self._cfg_qdisc.currentText()}"',
+            "ZRAM_EXTERNAL_POLICY": f'"{self._cfg_zram_external_policy.currentText()}"',
+            "CPU_TUNING_POLICY": f'"{self._cfg_cpu_tuning_policy.currentText()}"',
+            "AUTO_REGEN": "1" if self._cfg_auto_regen.isChecked() else "0",
         }
         raw_extra.update(form_vals)
         lines = ["# Griffin Hub — Kernel Autotune config"]
@@ -6750,7 +6785,7 @@ class _GtSetupTab(QWidget):
                 "/etc/systemd/system/ and reloads the daemon."
             ))
             svc_l.addWidget(gt_warn_box(
-                f"ProcessSentry v3 must be at {GT_SENTRY_BIN}\n"
+                f"ProcessSentry {GT_SENTRY_VERSION} must be at {GT_SENTRY_BIN}\n"
                 f"Kernel Autotune must be at {GT_KERNEL_BIN}"
             ))
             svc_l.addWidget(self._make_btn("Install Service Files", self._install_services))
@@ -6816,18 +6851,23 @@ class _GtSetupTab(QWidget):
                 on_result=lambda ok,m: (self._log("✓ Installed." if ok else "✗ "+m), self._refresh_packages()))
 
     def _install_services(self):
-        sentry_svc = (
-            "[Unit]\nDescription=Process Sentry v3\nAfter=network.target\n\n"
-            "[Service]\nType=simple\n"
-            f"ExecStart=/usr/bin/python3 {GT_SENTRY_BIN}\n"
-            "Restart=always\nRestartSec=5\n\n[Install]\nWantedBy=multi-user.target\n"
-        )
-        kernel_svc = (
-            "[Unit]\nDescription=Kernel Autotune v2\nAfter=local-fs.target\n\n"
-            "[Service]\nType=oneshot\n"
-            f"ExecStart={GT_KERNEL_BIN} apply\n"
-            "RemainAfterExit=yes\n\n[Install]\nWantedBy=multi-user.target\n"
-        )
+        service_sources = [
+            ("/etc/systemd/system/resource-sentry.service",
+             gt_bundled_file("process-sentry", "resource-sentry.service")),
+            ("/etc/systemd/system/kernel-autotune.service",
+             gt_bundled_file("kernel-autotune", "kernel-autotune.service")),
+        ]
+        if any(source is None for _, source in service_sources):
+            QMessageBox.critical(self, "Service Files", "A bundled systemd service file is missing.")
+            return
+        try:
+            service_files = [
+                (target, source.read_text())
+                for target, source in service_sources if source is not None
+            ]
+        except OSError as exc:
+            QMessageBox.critical(self, "Service Files", f"Could not read bundled service file: {exc}")
+            return
         dlg = GtConfirmDialog("Install Service Files","Install systemd service files.",
             ["Write /etc/systemd/system/resource-sentry.service",
              "Write /etc/systemd/system/kernel-autotune.service",
@@ -6835,10 +6875,7 @@ class _GtSetupTab(QWidget):
             reversible=False, parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted: return
         wrote = False
-        for path_str, content in [
-            ("/etc/systemd/system/resource-sentry.service", sentry_svc),
-            ("/etc/systemd/system/kernel-autotune.service", kernel_svc),
-        ]:
+        for path_str, content in service_files:
             ok, err = gt_pkexec_write(Path(path_str), content)
             self._log(("✓ " if ok else "✗ ") + path_str + (" " + err if err else ""))
             if ok: wrote = True

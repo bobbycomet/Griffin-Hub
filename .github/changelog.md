@@ -1,3 +1,12 @@
+## Griffin Hub 2.1.0
+
+### System Tune integrations
+
+- Updated the bundled Process Sentry daemon and default configuration to 3.3.0.
+- Aligned the Process Sentry editor with its CPU normalization and delegated cgroup settings.
+- Exposed Kernel Autotune's external-ZRAM, CPU coexistence, and automatic-regeneration policies.
+- Reused the bundled systemd units during setup so service configuration matches the installed tools.
+
 ## Griffin Hub 2.0.1
 
 ### Bug fixes

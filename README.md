@@ -112,13 +112,15 @@ options for every game. This tab lets you:
 Nothing here requires a background daemon; it's a one-time (well, one-time-per-change) script
 generation step, applied via `pkexec`.
 
-#### ProcessSentry
+#### ProcessSentry (3.3.0)
 ProcessSentry is a predictive, adaptive process-priority daemon. Instead of a static nice value, it:
 - Polls the process table at an adaptive interval (faster under load, slower when idle)
 - Throttles (via cgroup v2 + nice/ionice) any process that crosses a CPU/IO/memory threshold
 - **Learns** — a process that gets throttled repeatedly accumulates a "habit score," and once that
   score crosses a confidence threshold, ProcessSentry pre-throttles it on the next cycle before it
   even misbehaves again
+- Gives each throttled process its own delegated cgroup with configurable CPU quota and CPU/I/O
+  weights, falling back to nice/ionice when cgroup controllers aren't available
 - Never touches display servers, compositors, audio daemons, or anything it recognizes as a game
   (Steam, Proton, Wine, Lutris, Heroic, Bottles, and their overlays are all explicitly excluded)
 
@@ -127,6 +129,8 @@ This tab is a full live editor for `/etc/process-sentry/config.yaml` — every s
 exclusion lists, logging, and advanced tuning) has a corresponding form field, so you don't need to
 hand-edit YAML to tune it. A raw-YAML box is also available for anything not exposed as a field.
 There's also an emergency kill switch that pauses all throttling without stopping the daemon.
+The bundled ProcessSentry 3.3.0 config and editor stay aligned, including CPU-count normalization
+and the per-process cgroup enable/quota/weight settings.
 
 #### Kernel Autotune *(or Live Tuning — see below)*
 Kernel Autotune is a boot-time daemon that detects your hardware (RAM, cores, SSD/NUMA/thermal
@@ -138,6 +142,8 @@ This tab is a full live editor for `/etc/kernel-autotune/config.sh` — **this f
 every setting it contains has a form field here. Alongside it, `/etc/kernel-autotune/state.json` is
 shown as **read-only system info** (detected hardware, last-applied values, last apply status),
 it's a snapshot of what the daemon detected and last did, not something you edit directly.
+The editor also exposes Kernel Autotune's external-ZRAM policy, CPU-tuning coexistence policy, and
+automatic regeneration setting.
 
 > **Griffin Hub shows either "Kernel Autotune" or "Live Tuning" — never both.**
 > If Kernel Autotune is installed on your system, you get the full config.sh editor described above.
