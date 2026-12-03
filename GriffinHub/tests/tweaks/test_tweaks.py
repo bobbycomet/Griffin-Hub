@@ -13,7 +13,7 @@ def ok(c, m): print(("PASS " if c else "FAIL ") + m); res.append(bool(c)); retur
 
 from griffin.steam import vdf_parse, compat, proton as gproton, shortcuts, paths
 from griffin.config import AppConfig, ManagedGames
-from griffin.deps import verbs_for_profile, verify_prefix_runtimes
+from griffin.deps import OPTIONAL_VERBS, verbs_for_profile, verify_prefix_runtimes
 from griffin.installers import prefix_setup, game_setup, standalone
 from griffin.installers.task import TaskContext
 from griffin import deps as gdeps
@@ -49,6 +49,7 @@ ok(compat.remove_compat_tool(3000000001) and '"3000000001"' not in cfg.read_text
 
 # ---------------- helpers ---------------------------------------------------------------------
 ok(len(verbs_for_profile("minimal")) == 3 and "dotnetdesktop8" in verbs_for_profile("standard") and "dotnet40" in verbs_for_profile("extended"), "winetricks profiles")
+ok("dotnet48" not in OPTIONAL_VERBS, ".NET 4.8 is only offered after a game prefix has been created")
 reg = prefix_setup.build_wine_registry(0); reg2 = prefix_setup.build_wine_registry(120, "/g/a.exe")
 ok("LogPixels" not in reg and "LogPixels" in reg2 and "HIGHDPIAWARE" in reg2 and "DllOverrides" not in reg, "registry: DPI only when asked, no global DLL overrides")
 ok(standalone.parse_extra_args('--a "b c" -d') == ["--a", "b c", "-d"], "launch args parsed shell-style")
@@ -65,6 +66,21 @@ logs = []
 ctx = TaskContext(lambda m: logs.append("S:" + m), lambda m: logs.append("L:" + m), lambda p: None, lambda: False)
 exe_dir = Path(HOME) / "Games/Launcher"; exe_dir.mkdir(parents=True); exe = exe_dir / "launcher.exe"; exe.write_bytes(b"MZ")
 pr = gproton.find_steam_protons()[0]
+
+dotnet_prefix = Path(HOME) / "dotnet-prefix"; dotnet_prefix.mkdir()
+run_winetricks_orig = prefix_setup.run_winetricks
+kill_wineserver_orig = prefix_setup.kill_wineserver
+dotnet_calls = []
+prefix_setup.run_winetricks = lambda prefix, proton, verbs, *a, **k: (
+    dotnet_calls.append((Path(prefix), list(verbs))) or []
+)
+prefix_setup.kill_wineserver = lambda *a: None
+try:
+    prefix_setup.rerun_winetricks(dotnet_prefix, pr, ctx, verbs=["dotnet48"])
+finally:
+    prefix_setup.run_winetricks = run_winetricks_orig
+    prefix_setup.kill_wineserver = kill_wineserver_orig
+ok(dotnet_calls == [(dotnet_prefix, ["dotnet48"])], "dotnet48 runs against the selected game's existing prefix")
 
 r = game_setup.setup_game("My Game", exe, pr, ctx, verb_profile="minimal", dpi=120)
 g = ManagedGames.get(r.app_id)

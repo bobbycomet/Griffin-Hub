@@ -667,12 +667,21 @@ class MainWindow(QMainWindow):
         self.rerun_btn = QPushButton("Re-run winetricks")
         self.rerun_btn.setToolTip("Re-install this game’s winetricks verbs on its prefix")
         self.rerun_btn.clicked.connect(self._rerun_winetricks_managed)
+        self.dotnet48_btn = QPushButton("Install .NET 4.8")
+        self.dotnet48_btn.setToolTip(
+            "Run Winetricks dotnet48 in this game’s existing prefix "
+            "(compatibility fallback for many games requiring .NET 4.8.1)"
+        )
+        self.dotnet48_btn.clicked.connect(self._install_dotnet48_managed)
         open_pfx = QPushButton("Open prefix folder")
         open_pfx.clicked.connect(self._open_prefix)
         self.remove_btn = QPushButton("Remove…")
         self.remove_btn.setObjectName("danger")
         self.remove_btn.clicked.connect(self._remove_managed)
-        for b in (self.launch_btn, refresh, self.repair_btn, self.rerun_btn, open_pfx, self.remove_btn):
+        for b in (
+            self.launch_btn, refresh, self.repair_btn, self.rerun_btn,
+            self.dotnet48_btn, open_pfx, self.remove_btn,
+        ):
             row.addWidget(b)
         row.addStretch()
         lay.addLayout(row)
@@ -693,7 +702,9 @@ class MainWindow(QMainWindow):
         lay.addStretch()
 
         self.managed_list.currentRowChanged.connect(self._on_managed_selected)
-        self._managed_buttons = [self.launch_btn, self.repair_btn, self.rerun_btn, self.remove_btn]
+        self._managed_buttons = [
+            self.launch_btn, self.repair_btn, self.rerun_btn, self.dotnet48_btn, self.remove_btn
+        ]
         return self._wrap_scroll(w)
 
     def _refresh_managed(self) -> None:
@@ -719,6 +730,9 @@ class MainWindow(QMainWindow):
         self.launch_btn.setEnabled(bool(g and g.is_standalone) and not busy)
         for b in (self.repair_btn, self.rerun_btn, self.remove_btn):
             b.setEnabled(g is not None and not busy)
+        self.dotnet48_btn.setEnabled(
+            bool(g and Path(g.prefix_path).is_dir()) and not busy
+        )
 
     def _on_managed_selected(self, row: int) -> None:
         self._update_managed_buttons()
@@ -845,6 +859,35 @@ class MainWindow(QMainWindow):
             f"Re-running winetricks for {g.name}…",
             rerun_winetricks, Path(g.prefix_path), proton,
             verb_profile=g.verb_profile, extra_verbs=g.extra_verbs or None,
+        )
+
+    def _install_dotnet48_managed(self) -> None:
+        g = self._selected_managed()
+        if not g:
+            QMessageBox.warning(self, "Griffin", "Select a managed game first.")
+            return
+        prefix = Path(g.prefix_path)
+        if not prefix.is_dir():
+            QMessageBox.warning(self, "Griffin", f"Prefix not found:\n{prefix}")
+            return
+        proton = self._resolve_proton_for_managed(g)
+        if not proton:
+            QMessageBox.warning(self, "Griffin", "No Proton found.")
+            return
+        r = QMessageBox.question(
+            self,
+            "Install .NET 4.8?",
+            f"Run Winetricks dotnet48 in {g.name}’s existing prefix?\n\n{prefix}\n\n"
+            "Winetricks installs .NET Framework 4.8, a compatibility fallback for many "
+            "games requiring 4.8.1. This can take several minutes.",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if r != QMessageBox.StandardButton.Yes:
+            return
+        self._start_managed_task(
+            f"Installing .NET 4.8 in {g.name}’s prefix…",
+            rerun_winetricks, prefix, proton, verbs=["dotnet48"],
         )
 
     def _remove_managed(self) -> None:

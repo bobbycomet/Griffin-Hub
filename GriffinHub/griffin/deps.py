@@ -71,7 +71,6 @@ OPTIONAL_VERBS = [
     "vcrun2005",
     "d3dx9",
     "dotnet472",
-    "dotnet48",
     "dotnet35",
     "dotnet6",
     "dotnet8",
