@@ -16,8 +16,8 @@ Version: $VERSION-1
 Section: utils
 Priority: optional
 Architecture: all
-Depends: python3 (>= 3.10), python3-pyqt6, python3-requests, polkitd | policykit-1
-Recommends: python3-psutil, python3-yaml, dkms, bubblewrap, cabextract
+Depends: python3 (>= 3.10), python3-pyqt6, python3-requests, python3-yaml, polkitd | policykit-1
+Recommends: python3-psutil, dkms, bubblewrap, cabextract
 Suggests: winetricks
 Installed-Size: $SIZE
 Maintainer: $PKG_MAINTAINER

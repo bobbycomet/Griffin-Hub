@@ -6,13 +6,12 @@ pkgdesc="@SUMMARY@"
 arch=('any')
 url="@HOMEPAGE@"
 license=('GPL-3.0-only')
-depends=('python>=3.10' 'python-pyqt6' 'python-requests' 'polkit')
+depends=('python>=3.10' 'python-pyqt6' 'python-requests' 'python-yaml' 'polkit')
 optdepends=('winetricks: Game Tweaks (it also downloads its own verified copy)'
             'cabextract: Game Tweaks winetricks verbs'
             'dkms: build out-of-tree controller / WiFi drivers'
             'linux-headers: DKMS builds (use the headers matching your kernel)'
             'python-psutil: Process Sentry'
-            'python-yaml: Process Sentry configuration'
             'bubblewrap: plugin sandbox'
             'gamemode: game performance mode'
             'mangohud: performance overlay')
