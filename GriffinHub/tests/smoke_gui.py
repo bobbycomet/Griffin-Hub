@@ -22,10 +22,11 @@ from PyQt6.QtWidgets import QMessageBox
 QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.No)   # Play first-run dialog
 
 # bundled helper files the installers look for
-for parts in (("process-sentry", "sentryv3.py"), ("process-sentry", "resource-sentry.service"),
+for parts in (("process-sentry", "sentryv3.py"), ("process-sentry", "config.yaml"),
+              ("process-sentry", "resource-sentry.service"),
               ("process-sentry", "resource-sentry.openrc"), ("process-sentry", "runit", "run"),
               ("process-sentry", "runit", "finish"), ("kernel-autotune", "kernel-autotune"),
-              ("kernel-autotune", "zram-impl.sh")):
+              ("kernel-autotune", "zram-impl.sh"), ("kernel-autotune", "kernel-autotune.service")):
     p = g.gt_bundled_file(*parts)
     check(p is not None and p.is_file(), "bundled file found: " + "/".join(parts))
 check(g.find_app_icon() is not None, "app icon found: %s" % g.find_app_icon())

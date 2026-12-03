@@ -56,8 +56,7 @@ DEFAULT_CONFIG = {
         "io_mbps": 25.0,
         "memory_percent": 18.0,
         "memory_pressure_avg10": 10.0,  # PSI threshold
-        # physical (default) = historical; logical = count SMT threads (avoids under-report)
-        "cpu_count_mode": "physical",
+        "cpu_count_mode": "logical",
     },
     "prediction": {
         "history_size": 10,
@@ -71,10 +70,23 @@ DEFAULT_CONFIG = {
         "decay_rate": 0.001,  # Slowly forget old patterns
     },
     "cgroup": {
+        "enabled": True,
         "cpu_quota_throttled": 70,    # 70% CPU when throttled
-        "cpu_quota_normal": 100,
+        "cpu_weight_throttled": 100,
         "io_weight_throttled": 10,
-        "io_weight_normal": 100,
+    },
+    "logging": {
+        "level": "INFO",
+    },
+    "advanced": {
+        "stale_metrics_age": 300,
+        "habit_save_interval": 180,
+        "metrics_cleanup_interval": 60,
+        "throttle_nice": 15,
+        "throttle_ionice_class": 2,
+        "throttle_ionice_priority": 7,
+        "high_load_threshold": 80,
+        "low_load_threshold": 20,
     },
     "exclusions": {
         "never_touch_prefixes": [
@@ -93,19 +105,21 @@ DEFAULT_CONFIG = {
     },
 }
 
-# =========================
-# Logging
-# =========================
-LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s",
-    handlers=[
-        logging.FileHandler(LOG_PATH),
-        logging.StreamHandler()
-    ],
-    datefmt="%H:%M:%S",
-)
+def configure_logging(config: dict):
+    """Configure daemon logging from its loaded configuration."""
+    level_name = str(config.get("logging", {}).get("level", "INFO")).upper()
+    level = getattr(logging, level_name, None)
+    if not isinstance(level, int):
+        logging.warning("Invalid logging.level %r; using INFO", level_name)
+        level = logging.INFO
+    LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s [%(levelname)s] %(message)s",
+        handlers=[logging.FileHandler(LOG_PATH), logging.StreamHandler()],
+        datefmt="%H:%M:%S",
+        force=True,
+    )
 
 # =========================
 # Data Structures
@@ -113,15 +127,21 @@ logging.basicConfig(
 @dataclass
 class ProcessMetrics:
     """Stores recent metrics for a process"""
-    cpu_history: deque = field(default_factory=lambda: deque(maxlen=10))
-    io_history: deque = field(default_factory=lambda: deque(maxlen=10))
-    mem_history: deque = field(default_factory=lambda: deque(maxlen=10))
+    history_size: int = 10
+    cpu_history: deque = field(init=False)
+    io_history: deque = field(init=False)
+    mem_history: deque = field(init=False)
     last_cpu_time: float = 0.0
     last_cpu_ts: float = 0.0
     last_io_bytes: int = 0
     last_io_ts: float = 0.0
     throttle_count: int = 0
     last_seen: float = 0.0
+
+    def __post_init__(self):
+        self.cpu_history = deque(maxlen=self.history_size)
+        self.io_history = deque(maxlen=self.history_size)
+        self.mem_history = deque(maxlen=self.history_size)
 
 class ProcessClass(Enum):
     SYSTEM = "system"
@@ -202,12 +222,15 @@ def get_memory_pressure() -> Optional[float]:
 class ProcessSentry:
     def __init__(self):
         self.config = load_yaml(CONFIG_PATH, DEFAULT_CONFIG)
+        configure_logging(self.config)
         self.habits: Dict[str, float] = load_yaml(HABIT_PATH, {})
         
         # Process tracking
         self.process_metrics: Dict[int, ProcessMetrics] = {}
         self.process_classes: Dict[int, ProcessClass] = {}
-        self.original_priorities: Dict[int, Tuple[int, Tuple[int, int]]] = {}
+        self.process_identities: Dict[int, float] = {}
+        self.original_priorities: Dict[int, Tuple[float, int, Tuple[int, int]]] = {}
+        self.cgroup_members: Dict[int, Tuple[float, Path]] = {}
         self.throttled: Set[int] = set()
         
         # Thresholds (will be updated by mode)
@@ -233,22 +256,26 @@ class ProcessSentry:
         self.learn_down = self.config["learning"]["down_rate"]
         self.habit_cap = self.config["learning"]["habit_cap"]
         self.decay_rate = self.config["learning"]["decay_rate"]
+        self.advanced = self.config["advanced"]
         
         # Prediction
         self.history_size = self.config["prediction"]["history_size"]
         self.pre_throttle_confidence = self.config["prediction"]["pre_throttle_confidence"]
+        self.pattern_match_threshold = self.config["prediction"]["pattern_match_threshold"]
         
         # Exclusions
         self.never_touch = [p.lower() for p in self.config["exclusions"]["never_touch_prefixes"]]
         self.gaming_markers = [m.lower() for m in self.config["exclusions"]["gaming_markers"]]
         self.system_critical = [s.lower() for s in self.config["exclusions"]["system_critical"]]
         
-        # CPU divisor for percent. Config: thresholds.cpu_count_mode = physical|logical
-        mode = (self.config.get("thresholds") or {}).get("cpu_count_mode", "physical")
+        # Normalize utilization against CPUs available to this process, not the host.
+        available_cpus = self.available_cpu_count()
+        mode = (self.config.get("thresholds") or {}).get("cpu_count_mode", "logical")
         if mode == "logical":
-            self.cpu_count = psutil.cpu_count(logical=True) or 1
+            configured_count = psutil.cpu_count(logical=True) or available_cpus
         else:
-            self.cpu_count = psutil.cpu_count(logical=False) or psutil.cpu_count(logical=True) or 1
+            configured_count = psutil.cpu_count(logical=False) or psutil.cpu_count(logical=True) or available_cpus
+        self.cpu_count = max(1, min(available_cpus, configured_count))
         self.cpu_count_mode = mode
         
         self.detect_mode()
@@ -258,8 +285,16 @@ class ProcessSentry:
         
         logging.info(
             f"ProcessSentry v3 started — mode={self.mode.value}, "
-            f"cores={self.cpu_count} ({self.cpu_count_mode})"
+            f"available_cores={self.cpu_count} ({self.cpu_count_mode})"
         )
+
+    @staticmethod
+    def available_cpu_count() -> int:
+        """Return the CPU affinity available to this daemon, with portable fallbacks."""
+        try:
+            return max(1, len(os.sched_getaffinity(0)))
+        except (AttributeError, OSError):
+            return max(1, psutil.cpu_count(logical=True) or psutil.cpu_count() or 1)
 
     def detect_mode(self):
         prev_mode = getattr(self, "mode", None)
@@ -320,6 +355,24 @@ class ProcessSentry:
         h = hashlib.sha1(cmd.encode("utf-8", errors="replace")).hexdigest()[:10]
         return f"{name_lower}#{h}"
 
+    def ensure_process_identity(self, proc: psutil.Process) -> bool:
+        """Invalidate PID-keyed state when the kernel reuses a process ID."""
+        pid = proc.pid
+        try:
+            identity = proc.create_time()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+            return False
+        previous = self.process_identities.get(pid)
+        if previous is not None and previous != identity:
+            logging.info(f"PID {pid} was reused; discarding stale process state")
+            self.process_metrics.pop(pid, None)
+            self.process_classes.pop(pid, None)
+            self.original_priorities.pop(pid, None)
+            self.throttled.discard(pid)
+            self.cgroup_members.pop(pid, None)
+        self.process_identities[pid] = identity
+        return True
+
     # -------------------------
     # Cgroup v2 Setup
     # -------------------------
@@ -333,71 +386,155 @@ class ProcessSentry:
             pass
 
     def setup_cgroup(self):
-        """Setup cgroup v2 with CPU and IO controls"""
+        """Create an owned delegated subtree; otherwise use nice/ionice only."""
         self.cgroup_path = None
-        
-        try:
-            if not CGROUP_ROOT.exists():
-                return
-            
-            # Check if we're using cgroup v2
-            with open("/proc/mounts") as f:
-                if "cgroup2" not in f.read():
-                    logging.warning("cgroup v2 not detected, using nice/ionice fallback")
-                    return
-            
-            self.cgroup_path = CGROUP_ROOT / CGROUP_NAME
-            self.cgroup_path.mkdir(exist_ok=True)
-            
-            # Enable controllers
-            subtree_control = CGROUP_ROOT / "cgroup.subtree_control"
-            if subtree_control.exists():
-                try:
-                    current = subtree_control.read_text().strip()
-                    needed = {"cpu", "io", "memory"}
-                    missing = needed - set(current.split())
-                    if missing:
-                        subtree_control.write_text(" ".join(f"+{c}" for c in missing))
-                except Exception as e:
-                    logging.debug(f"Controller enable failed (may be OK): {e}")
-            
-            # Set default limits for throttled processes
-            self.apply_cgroup_limits(throttled=True)
-            
-            logging.info(f"cgroup v2 initialized: {self.cgroup_path}")
-            self._write_cgroup_status("v2", str(self.cgroup_path))
-        except Exception as e:
-            logging.warning(f"cgroup setup failed, using nice/ionice: {e}")
-            self.cgroup_path = None
-            self._write_cgroup_status("fallback_nice_ionice", str(e)[:200])
-
-    def apply_cgroup_limits(self, throttled: bool = True):
-        """Apply CPU and IO limits to the cgroup"""
-        if not self.cgroup_path:
+        self.cgroup_manager_path = None
+        self.cgroup_parent_path = None
+        if not self.config["cgroup"].get("enabled", True):
+            logging.info("cgroup controls disabled by configuration; using nice/ionice")
+            self._write_cgroup_status("fallback_nice_ionice", "disabled by configuration")
             return
         
         try:
-            quota = self.config["cgroup"]["cpu_quota_throttled" if throttled else "cpu_quota_normal"]
-            io_weight = self.config["cgroup"]["io_weight_throttled" if throttled else "io_weight_normal"]
-            
-            # CPU quota (percentage of one core * 1000)
-            cpu_max = self.cgroup_path / "cpu.max"
-            if cpu_max.exists():
-                cpu_max.write_text(f"{quota * 1000} 100000\n")
-            
-            # IO weight
-            io_weight_file = self.cgroup_path / "io.weight"
-            if io_weight_file.exists():
-                io_weight_file.write_text(f"default {io_weight}\n")
-        except Exception as e:
-            logging.debug(f"Failed to apply cgroup limits: {e}")
+            mounts = Path("/proc/mounts").read_text()
+            if "cgroup2" not in mounts:
+                raise RuntimeError("cgroup v2 is not mounted")
 
-    def move_to_cgroup(self, pid: int, target_path: Path):
+            cgroup_line = next(
+                line for line in Path("/proc/self/cgroup").read_text().splitlines()
+                if line.startswith("0::")
+            )
+            relative = Path(cgroup_line.partition("::")[2].lstrip("/"))
+            parent = (CGROUP_ROOT / relative).resolve()
+            root = CGROUP_ROOT.resolve()
+            if parent == root or root not in parent.parents:
+                raise RuntimeError("daemon cgroup is outside the cgroup v2 mount")
+            controllers_file = parent / "cgroup.controllers"
+            controllers = set(controllers_file.read_text().split())
+            needed = {"cpu", "io"}
+            if not needed.issubset(controllers):
+                raise RuntimeError(f"controllers not delegated: {', '.join(sorted(needed - controllers))}")
+
+            base = parent / CGROUP_NAME
+            if base.exists():
+                if (base / "cgroup.procs").read_text().strip():
+                    raise RuntimeError(f"existing cgroup is not empty: {base}")
+                for child in base.iterdir():
+                    if child.is_dir():
+                        if (child / "cgroup.procs").read_text().strip():
+                            raise RuntimeError(f"existing child cgroup is not empty: {child}")
+                        child.rmdir()
+                try:
+                    (base / "cgroup.subtree_control").write_text("-cpu -io\n")
+                except OSError:
+                    pass
+                base.rmdir()
+            base.mkdir()
+            manager = base / "manager"
+            manager.mkdir()
+            (manager / "cgroup.procs").write_text(f"{os.getpid()}\n")
+            try:
+                (base / "cgroup.subtree_control").write_text("+cpu +io\n")
+            except Exception:
+                (parent / "cgroup.procs").write_text(f"{os.getpid()}\n")
+                try:
+                    (base / "cgroup.subtree_control").write_text("-cpu -io\n")
+                except OSError:
+                    pass
+                manager.rmdir()
+                base.rmdir()
+                raise
+
+            self.cgroup_parent_path = parent
+            self.cgroup_path = base
+            self.cgroup_manager_path = manager
+            logging.info(f"cgroup v2 initialized with per-process quotas: {base}")
+            self._write_cgroup_status("v2", str(base))
+        except Exception as e:
+            logging.warning(f"cgroup setup failed, using nice/ionice: {e}")
+            self.cgroup_path = None
+            self.cgroup_manager_path = None
+            self._write_cgroup_status("fallback_nice_ionice", str(e)[:200])
+
+    def apply_cgroup_limits(self, target_path: Path):
+        """Apply a per-process CPU quota and I/O weight."""
+        quota = int(self.config["cgroup"]["cpu_quota_throttled"])
+        cpu_weight = int(self.config["cgroup"]["cpu_weight_throttled"])
+        io_weight = int(self.config["cgroup"]["io_weight_throttled"])
+        if not 1 <= quota <= 10000:
+            raise ValueError("cgroup.cpu_quota_throttled must be between 1 and 10000")
+        if not 1 <= cpu_weight <= 10000:
+            raise ValueError("cgroup.cpu_weight_throttled must be between 1 and 10000")
+        if not 1 <= io_weight <= 10000:
+            raise ValueError("cgroup.io_weight_throttled must be between 1 and 10000")
+        (target_path / "cpu.max").write_text(f"{quota * 1000} 100000\n")
+        (target_path / "cpu.weight").write_text(f"{cpu_weight}\n")
+        (target_path / "io.weight").write_text(f"default {io_weight}\n")
+
+    @staticmethod
+    def process_cgroup_path(pid: int) -> Path:
+        """Resolve a PID's current cgroup v2 directory."""
+        lines = Path(f"/proc/{pid}/cgroup").read_text().splitlines()
+        line = next(line for line in lines if line.startswith("0::"))
+        relative = Path(line.partition("::")[2].lstrip("/"))
+        if ".." in relative.parts:
+            raise ValueError(f"invalid cgroup path for PID {pid}")
+        return CGROUP_ROOT / relative
+
+    def move_to_cgroup(self, pid: int, target_path: Path) -> bool:
         try:
             procs_file = target_path / "cgroup.procs"
             procs_file.write_text(f"{pid}\n")
+            return True
         except Exception as e:
-            logging.debug(f"Failed moving PID {pid} to cgroup: {e}")
+            logging.warning(f"Failed moving PID {pid} to cgroup {target_path}: {e}")
+            return False
+
+    def move_process_to_throttled_cgroup(self, proc: psutil.Process, identity: float) -> bool:
+        if not self.cgroup_path:
+            return False
+        leaf = self.cgroup_path / f"process-{proc.pid}-{int(identity * 1000000)}"
+        try:
+            original_path = self.process_cgroup_path(proc.pid)
+            leaf.mkdir()
+            self.apply_cgroup_limits(leaf)
+            if proc.create_time() != identity:
+                leaf.rmdir()
+                return False
+            if not self.move_to_cgroup(proc.pid, leaf):
+                leaf.rmdir()
+                return False
+            self.cgroup_members[proc.pid] = (identity, original_path)
+            return True
+        except Exception as e:
+            try:
+                if leaf.exists() and not (leaf / "cgroup.procs").read_text().strip():
+                    leaf.rmdir()
+            except OSError:
+                pass
+            logging.warning(f"Failed creating per-process cgroup for PID {proc.pid}: {e}")
+            return False
+
+    def restore_process_cgroup(self, proc: psutil.Process, identity: float) -> bool:
+        member = self.cgroup_members.get(proc.pid)
+        if not member:
+            return True
+        recorded_identity, original_path = member
+        if recorded_identity != identity:
+            self.cgroup_members.pop(proc.pid, None)
+            return False
+        if proc.create_time() != identity:
+            self.cgroup_members.pop(proc.pid, None)
+            return False
+        if not self.move_to_cgroup(proc.pid, original_path):
+            return False
+        self.cgroup_members.pop(proc.pid, None)
+        leaf = self.cgroup_path / f"process-{proc.pid}-{int(identity * 1000000)}"
+        try:
+            leaf.rmdir()
+        except OSError as e:
+            logging.warning(f"Could not remove per-process cgroup {leaf}: {e}")
+        return True
 
     # -------------------------
     # Prediction and Analysis
@@ -414,16 +551,19 @@ class ProcessSentry:
         if pid in self.process_metrics:
             metrics = self.process_metrics[pid]
             if len(metrics.cpu_history) >= 3:
-                avg_cpu = sum(metrics.cpu_history) / len(metrics.cpu_history)
-                if avg_cpu > self.cpu_threshold * 0.8:
+                matching_samples = sum(
+                    cpu > self.cpu_threshold * 0.8
+                    for cpu in metrics.cpu_history
+                )
+                match_ratio = matching_samples / len(metrics.cpu_history)
+                if match_ratio >= self.pattern_match_threshold:
                     return True
-        
         return False
 
     def update_metrics(self, pid: int, cpu_percent: float, io_bps: float, mem_percent: float):
         """Update process metrics for prediction"""
         if pid not in self.process_metrics:
-            self.process_metrics[pid] = ProcessMetrics()
+            self.process_metrics[pid] = ProcessMetrics(self.history_size)
         
         metrics = self.process_metrics[pid]
         metrics.cpu_history.append(cpu_percent)
@@ -431,36 +571,45 @@ class ProcessSentry:
         metrics.mem_history.append(mem_percent)
         metrics.last_seen = time.time()
 
-    def cleanup_stale_metrics(self, current_time: float, max_age: float = 300):
+    def cleanup_stale_metrics(self, current_time: float):
         """Remove metrics for processes that haven't been seen recently"""
         stale = [pid for pid, m in self.process_metrics.items() 
-                 if current_time - m.last_seen > max_age]
+                 if current_time - m.last_seen > self.advanced["stale_metrics_age"]]
         for pid in stale:
+            if pid in self.throttled:
+                continue
             del self.process_metrics[pid]
             self.process_classes.pop(pid, None)
+            self.process_identities.pop(pid, None)
 
     # -------------------------
     # Throttling Actions
     # -------------------------
     def throttle(self, proc: psutil.Process, reason: str = "overload"):
         if proc.pid in self.throttled:
-            return
+            return False
         
         try:
+            if not self.ensure_process_identity(proc):
+                return False
+            identity = self.process_identities[proc.pid]
             # Store original priorities
             if proc.pid not in self.original_priorities:
                 self.original_priorities[proc.pid] = (
+                    identity,
                     proc.nice(),
                     proc.ionice()
                 )
             
             # Apply nice/ionice
-            proc.nice(15)  # More aggressive throttling
-            proc.ionice(psutil.IOPRIO_CLASS_BE, 7)
+            proc.nice(self.advanced["throttle_nice"])
+            proc.ionice(
+                self.advanced["throttle_ionice_class"],
+                self.advanced["throttle_ionice_priority"],
+            )
             
-            # Move to throttled cgroup
             if self.cgroup_path:
-                self.move_to_cgroup(proc.pid, self.cgroup_path)
+                self.move_process_to_throttled_cgroup(proc, identity)
             
             self.throttled.add(proc.pid)
             
@@ -469,34 +618,50 @@ class ProcessSentry:
                 self.process_metrics[proc.pid].throttle_count += 1
             
             logging.debug(f"Throttled {proc.name()}[{proc.pid}] ({reason})")
+            return True
         except Exception as e:
             logging.debug(f"Throttle failed for PID {proc.pid}: {e}")
+            return False
 
     def unthrottle(self, proc: psutil.Process):
         if proc.pid not in self.throttled:
-            return
+            return False
         
         try:
-            # Restore original priorities
+            known_identity = self.process_identities.get(proc.pid)
+            if known_identity is not None and proc.create_time() != known_identity:
+                self.ensure_process_identity(proc)
+                return False
+            if not self.ensure_process_identity(proc):
+                return False
+            identity = self.process_identities[proc.pid]
             original = self.original_priorities.get(proc.pid)
+            if original and original[0] != identity:
+                logging.warning(f"Refusing to restore priorities for reused PID {proc.pid}")
+                self.throttled.discard(proc.pid)
+                self.original_priorities.pop(proc.pid, None)
+                self.cgroup_members.pop(proc.pid, None)
+                return False
+            if self.cgroup_path and not self.restore_process_cgroup(proc, identity):
+                return False
+
+            # Restore original priorities
             if original:
-                orig_nice, orig_ionice = original
+                _, orig_nice, orig_ionice = original
                 proc.nice(orig_nice)
                 proc.ionice(*orig_ionice)
             else:
                 proc.nice(0)
                 proc.ionice(psutil.IOPRIO_CLASS_BE, 4)
             
-            # Move back to root cgroup
-            if self.cgroup_path:
-                self.move_to_cgroup(proc.pid, CGROUP_ROOT)
-            
             self.throttled.discard(proc.pid)
             self.original_priorities.pop(proc.pid, None)
             
             logging.debug(f"Unthrottled {proc.name()}[{proc.pid}]")
+            return True
         except Exception as e:
             logging.debug(f"Unthrottle failed for PID {proc.pid}: {e}")
+            return False
 
     # -------------------------
     # Main Loop
@@ -526,9 +691,9 @@ class ProcessSentry:
             self.load_ema = (self.ema_alpha * load) + (1 - self.ema_alpha) * self.load_ema
             
             # Adjust interval based on load (more aggressive)
-            if self.load_ema > 80:
+            if self.load_ema > self.advanced["high_load_threshold"]:
                 self.interval = self.min_interval
-            elif self.load_ema < 20:
+            elif self.load_ema < self.advanced["low_load_threshold"]:
                 self.interval = self.max_interval
             else:
                 self.interval = self.base_interval * (1 + (self.load_ema - 50) / 100)
@@ -544,10 +709,13 @@ class ProcessSentry:
             
             # Process iteration
             for proc in psutil.process_iter(["pid", "name", "memory_percent", "cmdline", "cpu_times"]):
+                pid = proc.pid
                 try:
                     info = proc.info
                     pid = info["pid"]
-                    name_lower = info["name"].lower()
+                    if not self.ensure_process_identity(proc):
+                        continue
+                    name_lower = (info["name"] or proc.name()).lower()
                     
                     # Skip system critical and never-touch
                     if self.is_never_touch(name_lower):
@@ -584,7 +752,7 @@ class ProcessSentry:
                         cpu_percent = (cpu_delta / time_delta) * 100 / self.cpu_count
                     else:
                         cpu_percent = 0.0
-                        self.process_metrics[pid] = ProcessMetrics()
+                        self.process_metrics[pid] = ProcessMetrics(self.history_size)
                     
                     self.process_metrics[pid].last_cpu_time = total_cpu_time
                     self.process_metrics[pid].last_cpu_ts = now
@@ -620,6 +788,8 @@ class ProcessSentry:
                     # System class gets more lenient thresholds
                     if proc_class == ProcessClass.SYSTEM:
                         factor *= 1.5
+                    elif proc_class == ProcessClass.USER_INTERACTIVE:
+                        factor *= 1.5
                     
                     # Overload detection
                     overloaded = (
@@ -643,19 +813,30 @@ class ProcessSentry:
                         # Decay habit slowly when behaving
                         self.habits[hkey] = max(0.0, habit - self.learn_down)
                 
-                except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
+                except (psutil.NoSuchProcess, psutil.ZombieProcess):
                     self.throttled.discard(pid)
                     self.process_metrics.pop(pid, None)
                     self.process_classes.pop(pid, None)
+                    self.process_identities.pop(pid, None)
                     self.original_priorities.pop(pid, None)
+                    member = self.cgroup_members.pop(pid, None)
+                    if member and self.cgroup_path:
+                        identity, _ = member
+                        leaf = self.cgroup_path / f"process-{pid}-{int(identity * 1000000)}"
+                        try:
+                            leaf.rmdir()
+                        except OSError:
+                            pass
+                except psutil.AccessDenied:
+                    logging.debug(f"Access denied while reading PID {pid}; keeping its tracking state")
                 except Exception as e:
                     logging.debug(f"Error processing PID {pid}: {e}")
             
             # Batch apply throttling
             for proc, name_lower, hkey in batch_throttle:
-                self.throttle(proc)
-                habit = self.habits.get(hkey, self.habits.get(name_lower, 0.0))
-                self.habits[hkey] = min(self.habit_cap, habit + self.learn_up)
+                if self.throttle(proc):
+                    habit = self.habits.get(hkey, self.habits.get(name_lower, 0.0))
+                    self.habits[hkey] = min(self.habit_cap, habit + self.learn_up)
             
             for proc in batch_unthrottle:
                 self.unthrottle(proc)
@@ -686,13 +867,13 @@ class ProcessSentry:
                         del self.habits[name]
             
             # Save habits
-            if current_time - last_habit_save > 180:  # 3 minutes
+            if current_time - last_habit_save > self.advanced["habit_save_interval"]:
                 save_yaml(HABIT_PATH, self.habits)
                 logging.info(f"Saved {len(self.habits)} habits, {len(self.throttled)} throttled")
                 last_habit_save = current_time
             
             # Clean stale metrics
-            if current_time - last_metrics_cleanup > 60:
+            if current_time - last_metrics_cleanup > self.advanced["metrics_cleanup_interval"]:
                 self.cleanup_stale_metrics(current_time)
                 last_metrics_cleanup = current_time
             
@@ -716,25 +897,32 @@ class ProcessSentry:
             for pid in list(self.throttled):
                 try:
                     proc = psutil.Process(pid)
-                    self.unthrottle(proc)
-                except Exception:
-                    pass
+                    identity = self.process_identities.get(pid)
+                    if identity is None or proc.create_time() == identity:
+                        if not self.unthrottle(proc) and pid in self.cgroup_members:
+                            logging.error(
+                                f"Could not restore PID {pid} from its throttled cgroup during shutdown"
+                            )
+                    else:
+                        logging.warning(f"PID {pid} changed before cleanup; leaving it untouched")
+                except (psutil.NoSuchProcess, psutil.ZombieProcess):
+                    continue
+                except Exception as e:
+                    logging.warning(f"Error restoring PID {pid} during shutdown: {e}")
             
-            # Clean up cgroup
-            if self.cgroup_path and self.cgroup_path.exists():
-                procs_file = self.cgroup_path / "cgroup.procs"
-                if procs_file.exists():
-                    try:
-                        pids = [int(l.strip()) for l in procs_file.read_text().splitlines() if l.strip()]
-                        for pid in pids:
-                            self.move_to_cgroup(pid, CGROUP_ROOT)
-                    except Exception as e:
-                        logging.warning(f"Error clearing cgroup: {e}")
-                
+            # Return the daemon to its service cgroup before removing our subtree.
+            if self.cgroup_path and self.cgroup_parent_path:
                 try:
+                    if self.cgroup_manager_path and not self.move_to_cgroup(
+                        os.getpid(), self.cgroup_parent_path
+                    ):
+                        raise RuntimeError("could not move daemon out of its cgroup")
+                    if self.cgroup_manager_path and self.cgroup_manager_path.exists():
+                        self.cgroup_manager_path.rmdir()
+                    (self.cgroup_path / "cgroup.subtree_control").write_text("-cpu -io\n")
                     self.cgroup_path.rmdir()
                 except Exception as e:
-                    logging.warning(f"Could not remove cgroup: {e}")
+                    logging.warning(f"Could not clean up owned cgroup subtree: {e}")
             
             # Save final state
             save_yaml(HABIT_PATH, self.habits)
