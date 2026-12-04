@@ -43,7 +43,7 @@ game-specific tweak) don't need to wait on the maintainer. They can just be a pl
 
 ## What it does
 
-Griffin Hub is organized around two main areas, plus a Plugins page and Settings:
+Griffin Hub is organized around System Tune, Hardware Hub, Griffin Play, plus a Plugins page and Settings:
 
 - **System Tune** — a home for two background daemons that watch and adjust your system live
   (ProcessSentry, Kernel Autotune), plus one-off tuning tools (Steam launch wrappers, live kernel
@@ -51,6 +51,8 @@ Griffin Hub is organized around two main areas, plus a Plugins page and Settings
 - **Hardware Hub** — direct, no-daemon-required tools for CPU governor control, GPU diagnostics,
   controller setup, and because it's a genuinely awful, common problem on Linux, a WiFi/Ethernet
   chip fix library for the Realtek and Broadcom chipsets that never quite work right out of the box.
+- **Griffin Play** — a library and compatibility helper for Steam games, with game-specific Proton
+  recommendations and an adjacent **Game Tweaks** tool for setting up Windows games and their launchers.
 - **Plugins** — install, inspect, and run checks/actions contributed by the community, without ever
   leaving the app.
 - **Settings** — app-level preferences: notifications, the plugin sandbox, and data paths.
@@ -159,6 +161,34 @@ Installs everything System Tune depends on: the required packages (`gamemode`, `
 `mangohud`, `python3-psutil`, `python3-yaml`, plus anything a plugin has added to this list, see
 `PLUGINS.md`), the ProcessSentry and Kernel Autotune systemd service files, and adds your user to
 the `gamemode` group. This is the tab to run once, on a fresh install, before touching anything else.
+
+### Griffin Play
+
+Griffin Play helps you check and configure Steam games for Linux. It combines a curated game list
+with titles found in your installed Steam libraries, lets you search and filter by category, and
+shows compatibility status and anti-cheat notes. It uses cached or live ProtonDB ratings where
+available, and can show reports from players with similar systems.
+
+For a selected game, **Make it work** applies its suggested Proton version and Steam launch options;
+you can preview the changes first, use suggested options from community reports, or launch the game.
+You can customize the Proton choice and inspect or restore Steam configuration backups. Native Linux
+games are identified so Griffin Play does not unnecessarily force Proton.
+
+Compatibility information is guidance, not a guarantee. A configured Proton prefix or launcher
+does not make every game compatible, and anti-cheat support is controlled by each game's developer.
+Griffin Play will not bypass a developer block.
+
+### Game Tweaks
+
+Game Tweaks is the other sub-tab under Griffin Play. It sets up a Windows game's own launcher
+executable in Wine/Proton: choose a Proton version, create a dedicated prefix, and install a
+selection of common Windows components with winetricks. Setup can add the launcher as a non-Steam
+game in Steam (recommended) or create a standalone launcher, optionally with an application-menu
+entry. It is for a game's launcher—not storefront clients such as Epic Games Store or GOG Galaxy.
+
+The Managed Games page can launch standalone entries, repair a prefix, add components later, or
+remove the setup; deleting the prefix is optional. This automates the Wine/Proton setup but cannot
+guarantee that a game's launcher, online services, or anti-cheat will work on Linux.
 
 ### Hardware Hub
 
