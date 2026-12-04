@@ -53,6 +53,7 @@ Griffin Hub is organized around System Tune, Hardware Hub, Griffin Play, plus a 
 - **Hardware Hub** — direct, no-daemon-required tools for CPU governor control, GPU diagnostics,
   controller setup, and because it's a genuinely awful, common problem on Linux, a WiFi/Ethernet
   chip fix library for the Realtek and Broadcom chipsets that never quite work right out of the box.
+  - [Supported drivers](https://github.com/bobbycomet/Griffin-Hub/wiki/Supported-Drivers)
 - **Griffin Play** — a library and compatibility helper for Steam games, with game-specific Proton
   recommendations and an adjacent **Game Tweaks** tool for setting up Windows games and their launchers.
 - **Plugins** — install, inspect, and run checks/actions contributed by the community, without ever
