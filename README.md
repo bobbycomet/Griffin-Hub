@@ -10,6 +10,8 @@ Version 2.0.1 release · Linux (Ubuntu/Debian-focused, KDE Plasma friendly) · P
 
 Development updates will be in the [changelog](https://github.com/bobbycomet/Griffin-Hub/blob/main/.github/changelog.md)
 
+Check the [WIKI](https://github.com/bobbycomet/Griffin-Hub/wiki) for troubleshooting and more.
+
 ---
 
 ## What is Griffin Hub?
